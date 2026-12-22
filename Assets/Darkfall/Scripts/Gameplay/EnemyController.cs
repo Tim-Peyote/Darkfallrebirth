@@ -352,7 +352,7 @@ namespace Darkfall.Gameplay
                     ParseColor(definition.color), ApplyOnHitEffect, definition.hasBow, definition.canFreeze);
             else
             {
-                if (player.TakeDamage(damage))
+                if (player.TakeDamage(damage, boss ? ContactSound.Crush : ContactSound.Wound))
                 {
                     BattleFeedback.Strike(transform.position, player.transform.position, boss, true);
                     ApplyOnHitEffect();
@@ -477,16 +477,17 @@ namespace Darkfall.Gameplay
             if (spriteRenderer != null) spriteRenderer.flipX = facingDirection.x < 0;
         }
 
-        public bool TakeDamage(float amount)
+        public bool TakeDamage(float amount, ContactSound impact = ContactSound.Wound, bool direct = false)
         {
             if (health <= 0 || amount <= 0) return false;
             if (definition != null && definition.canReflect && Random.value < definition.reflectChance)
             {
                 if (player != null) player.TakeDamage(amount * 0.5f);
                 CombatVfx.SpawnPulse(transform.position, new Color(.53f, .74f, 1f), .83f, .25f);
-                GameManager.Instance.Audio.PlayAt("Ward", transform.position, .57f);
+                GameManager.Instance.Audio.Contact(ContactSound.Guard, transform.position, .85f, direct);
                 return false;
             }
+            GameManager.Instance.Audio.Contact(impact, transform.position, direct ? .91f : .6f, direct);
             var applied = Mathf.Min(amount, health);
             health -= applied;
             alertedUntil = Time.time + 5f;
@@ -597,7 +598,10 @@ namespace Darkfall.Gameplay
         private void PlayAttackEffect()
         {
             var audio = GameManager.Instance?.Audio;
-            if (audio != null) audio.PlayAt(attackEffect, transform.position, .76f);
+            if (audio == null) return;
+            if (ranged) audio.PlayAt(attackEffect, transform.position, .68f);
+            else audio.Contact(attackEffect == "sword" ? ContactSound.BladeAir : ContactSound.KnifeAir,
+                transform.position, .4f);
         }
 
         private static EnemyController FindNearestOther(EnemyController source, float range)
@@ -652,7 +656,8 @@ namespace Darkfall.Gameplay
             var abilityEffect = ability == "charge" ? "Dash" :
                 ability == "firebreath" ? "Fireball" : ability == "stomp" ? "explosion" :
                 ability == "teleport" ? "Seal" : "Rite";
-            if (audio != null) audio.PlayAt(abilityEffect, transform.position, .83f);
+            if (ability == "stomp") audio?.Contact(ContactSound.Rumble, transform.position, .86f);
+            else audio?.PlayAt(abilityEffect, transform.position, .76f);
             var toPlayer = (Vector2)(player.transform.position - transform.position);
             switch (ability)
             {
@@ -661,6 +666,7 @@ namespace Darkfall.Gameplay
                     var destination = telegraphedPoint;
                     transform.position = destination;
                     GameManager.Instance.Disturb(destination, 1.5f);
+                    audio?.Contact(ContactSound.Crush, destination, .77f);
                     CombatVfx.SpawnAfterimage(chargeOrigin, spriteRenderer.sprite,
                         new Color(.75f, .12f, .08f, .7f), facingDirection, spriteRenderer.flipX, visualScale);
                     CombatVfx.SpawnPulse(destination, new Color(.85f, .16f, .08f), 1.5f, .3f);

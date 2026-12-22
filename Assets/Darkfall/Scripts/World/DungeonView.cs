@@ -6,7 +6,7 @@ using UnityEngine.Rendering.Universal;
 
 namespace Darkfall.World
 {
-    public sealed class DungeonView : MonoBehaviour
+    public sealed partial class DungeonView : MonoBehaviour
     {
         // One physical and visual standard for every Ashen Catacombs brazier. Room decoration,
         // arena set pieces and the Campfire mini-set must never choose their own scale/body.
@@ -22,8 +22,7 @@ namespace Darkfall.World
         public ChapterDressing Dressing { get; private set; }
         private DungeonVisualProfile profile;
         private ArchitectureOcclusionFade wallFade;
-        private float FloorUvScale => profile.Id == "ember-vaults" ? .184f :
-            profile.Id == "obsidian-sanctum" ? .148f : .127f;
+        private float FloorUvScale => profile.Id == "ember-vaults" ? .37f : .31f;
         private Transform architectureDecor;
         private Transform structuralDecor;
         private Transform lightDecor;
@@ -59,11 +58,13 @@ namespace Darkfall.World
             Dressing.Initialize(data, profile);
             BuildContextFloorTiles(data);
             BuildRaisedFloorCaps(data);
+            BuildPaving(data);
             BuildElevationRisers(data);
             BuildStairRamps(data);
             BuildWallFoundationApron(contour, data);
             BuildHazardSurfaces(data);
-            BuildContourWalls(contour, data);
+            BuildMasonry(data);
+            BuildThresholdArchitecture(data);
             BuildContourShadows(contour);
             var decorRoot = new GameObject("Decor · " + profile.Id).transform;
             decorRoot.SetParent(transform, false);
@@ -720,18 +721,23 @@ namespace Darkfall.World
                         var bevel = lowerDirection * .035f;
                         var top = Vector2.up * (height + lift);
                         var bottom = Vector2.up * nextHeight;
+                        var slab = Panel((step + lane + 6) % 6, 6, 4, .012f);
+                        var treadUv = new Rect(slab.x, slab.y + (step % 4) * .052f,
+                            lane == 0 ? slab.width : .04f, .046f);
+                        var lipUv = new Rect(slab.x, slab.yMax - .02f, slab.width, .018f);
+                        var flank = Panel(6 + step % 6, 6, 4, .014f);
                         AddScreenQuad(vertices, triangles, colors, uvs,
                             IsoWorld.Project(a) + top, IsoWorld.Project(b) + top,
                             IsoWorld.Project(c - bevel) + top, IsoWorld.Project(d - bevel) + top,
-                            stone, a, b);
+                            stone, a, b, treadUv);
                         AddScreenQuad(vertices, triangles, colors, uvs,
                             IsoWorld.Project(d - bevel) + top, IsoWorld.Project(c - bevel) + top,
                             IsoWorld.Project(c) + top, IsoWorld.Project(d) + top,
-                            stone * 1.32f, a, b);
+                            StoneTint(stone, 1.4f), a, b, lipUv);
                         AddScreenQuad(vertices, triangles, colors, uvs,
                             IsoWorld.Project(d) + top, IsoWorld.Project(c) + top,
                             IsoWorld.Project(c) + bottom, IsoWorld.Project(d) + bottom,
-                            stone * shade, a, b);
+                            stone * shade, a, b, treadUv);
                         if (lane < 0)
                         {
                             // The far curb has a visible inward edge between its cap and the tread.
@@ -739,23 +745,23 @@ namespace Darkfall.World
                             var tread = Vector2.up * height;
                             AddScreenQuad(vertices, triangles, colors, uvs, IsoWorld.Project(b) + top,
                                 IsoWorld.Project(c) + top, IsoWorld.Project(c) + tread,
-                                IsoWorld.Project(b) + tread, stone * shade, b, c);
+                                IsoWorld.Project(b) + tread, stone * shade, b, c, flank);
                         }
                         if (lane != 1) continue;
                         AddScreenQuad(vertices, triangles, colors, uvs, IsoWorld.Project(b) + top,
                             IsoWorld.Project(c) + top, IsoWorld.Project(c) + Vector2.up * (lowerLevel * DungeonData.ElevationStepHeight),
                             IsoWorld.Project(b) + Vector2.up * (lowerLevel * DungeonData.ElevationStepHeight),
-                            stone * shade, b, c);
+                            stone * shade, b, c, flank);
                     }
                 }
             }
             if (vertices.Count == 0) return;
             var mesh = MakeMesh("Elevation Stair Ramps", vertices, triangles, colors, uvs);
-            CreateLayer(mesh.name, mesh, CreateTexturedMaterial(profile.FloorTexture), 974);
+            CreateLayer(mesh.name, mesh, StoneMaterial("StoneCourses"), 974);
             var stairReadability = new Material(DarkfallRenderMaterials.SpriteUnlit)
             {
-                color = new Color(.92f, .86f, .78f, .48f),
-                mainTexture = Resources.Load<Texture2D>(profile.FloorTexture)
+                color = new Color(.78f, .68f, .52f, .19f),
+                mainTexture = Resources.Load<Texture2D>("Art/StoneCourses")
             };
             materials.Add(stairReadability);
             CreateLayer("Elevation Stair Readability", mesh, stairReadability, 975);
@@ -1021,177 +1027,6 @@ namespace Darkfall.World
                 upperTo + lip, upperFrom + lip, color * 1.12f, from, to);
         }
 
-        private void BuildContourWalls(DungeonContour contour, DungeonData data)
-        {
-            var maximumDepth = data.Width + data.Height;
-            var hasArchitecture = ArchitectureSpriteLibrary.HasBiome(profile.Id);
-            var wallTexture = Resources.Load<Texture2D>(profile.WallTexture);
-            if (wallTexture != null)
-            {
-                wallTexture.wrapMode = TextureWrapMode.Repeat;
-                wallTexture.filterMode = FilterMode.Bilinear;
-            }
-
-            // The continuous mesh is only a legacy fallback. Drawing it below a complete authored
-            // kit also duplicates the dark plinth painted into every module. The two baselines do
-            // not coincide exactly and read as a black air gap, making the wall appear to float.
-            if (hasArchitecture)
-            {
-                BuildArchitectureModules(contour, data);
-                BuildThresholdArchitecture(data);
-                return;
-            }
-
-            var shadowVertices = new List<Vector3>();
-            var shadowTriangles = new List<int>();
-            var shadowColors = new List<Color>();
-            var shadowUvs = new List<Vector2>();
-            foreach (var segment in contour.Segments)
-                AddContactShadow(shadowVertices, shadowTriangles, shadowColors, shadowUvs,
-                    segment.From, segment.To);
-            var shadowMesh = MakeMesh("Continuous Wall Contact Shadow", shadowVertices, shadowTriangles,
-                shadowColors, shadowUvs);
-            var shadowMaterial = new Material(DarkfallRenderMaterials.SpriteLit) { color = Color.white };
-            materials.Add(shadowMaterial);
-            CreateLayer(shadowMesh.name, shadowMesh, shadowMaterial, -5);
-
-            for (var depth = -2; depth <= maximumDepth + 2; depth++)
-            {
-                var vertices = new List<Vector3>();
-                var triangles = new List<int>();
-                var colors = new List<Color>();
-                var uvs = new List<Vector2>();
-                foreach (var segment in contour.Segments)
-                {
-                    var midpoint = (segment.From + segment.To) * .5f;
-                    if (Mathf.RoundToInt(midpoint.x + midpoint.y) != depth) continue;
-                    var projected = IsoWorld.Project(segment.To) - IsoWorld.Project(segment.From);
-                    var shade = projected.x >= 0 ? .88f : .72f;
-                    if (Mathf.Abs(projected.x) < .08f) shade = .8f;
-                    var readableWall = Color.Lerp(profile.WallTint, Color.white, profile.WallReadability);
-                    AddWallFace(vertices, triangles, colors, uvs, segment.From, segment.To,
-                        readableWall * shade);
-                }
-                if (vertices.Count == 0) continue;
-                var mesh = MakeMesh("Contour Wall Facades · " + depth, vertices, triangles, colors, uvs);
-                var material = new Material(DarkfallRenderMaterials.SpriteLit)
-                    { color = Color.white, mainTexture = wallTexture };
-                materials.Add(material);
-                CreateLayer(mesh.name, mesh, material, 1040 + depth * IsoWorld.DepthPrecision);
-                var fillMaterial = new Material(DarkfallRenderMaterials.SpriteUnlit)
-                {
-                    color = new Color(1f, 1f, 1f, profile.WallFill),
-                    mainTexture = wallTexture
-                };
-                materials.Add(fillMaterial);
-                CreateLayer("Wall Texture Fill · " + depth, mesh, fillMaterial,
-                    1041 + depth * IsoWorld.DepthPrecision);
-            }
-
-        }
-
-        private void BuildArchitectureModules(DungeonContour contour, DungeonData data)
-        {
-            var moduleIndex = 0;
-            foreach (var module in data.ResolvedWallModules)
-            {
-                if (FeatureReplacesWallModule(data, module.Anchor)) continue;
-                Dressing.Hang(module, moduleIndex, architectureDecor);
-                var role = module.Kind == DungeonWallModuleKind.Broken ? "wall-broken" :
-                    module.Kind == DungeonWallModuleKind.Niche ? "wall-niche" :
-                    module.Kind == DungeonWallModuleKind.Arcade ? "arcade" :
-                    ArchitectureSpriteLibrary.WallRoleForAxis(profile.Id, module.Vertical);
-                var flip = ArchitectureSpriteLibrary.FlipForAxis(profile.Id, role, module.Vertical);
-                var visualVariant = IsCornerShoulder(data.ResolvedWallCorners, module) ? 0 : module.Variant;
-                var cornerTrim = CornerShoulderTrim(data.ResolvedWallCorners, module);
-                CreateArchitectureModule(role, module.Anchor, flip, .985f, moduleIndex++,
-                    data.BoundaryHeight(module.Anchor), visualVariant: visualVariant,
-                    endpointTrim: cornerTrim);
-            }
-        }
-
-        private static bool IsCornerShoulder(IReadOnlyList<DungeonResolvedWallCorner> corners,
-            DungeonResolvedWallModule module)
-        {
-            foreach (var corner in corners)
-            {
-                var delta = module.Anchor - corner.Anchor;
-                if (module.Vertical && Mathf.Abs(delta.x) < .01f &&
-                    Mathf.Abs(Mathf.Abs(delta.y) - .5f) < .01f) return true;
-                if (!module.Vertical && Mathf.Abs(delta.y) < .01f &&
-                    Mathf.Abs(Mathf.Abs(delta.x) - .5f) < .01f) return true;
-            }
-            return false;
-        }
-
-        private static int CornerShoulderTrim(IReadOnlyList<DungeonResolvedWallCorner> corners,
-            DungeonResolvedWallModule module)
-        {
-            foreach (var corner in corners)
-            {
-                var delta = module.Anchor - corner.Anchor;
-                var touches = module.Vertical
-                    ? Mathf.Abs(delta.x) < .01f && Mathf.Abs(Mathf.Abs(delta.y) - .5f) < .01f
-                    : Mathf.Abs(delta.y) < .01f && Mathf.Abs(Mathf.Abs(delta.x) - .5f) < .01f;
-                if (touches)
-                {
-                    var towardsCorner = IsoWorld.Project(corner.Anchor) - IsoWorld.Project(module.Anchor);
-                    return towardsCorner.x < 0f ? -1 : 1;
-                }
-            }
-            return 0;
-        }
-
-
-        private static void AddWallWindowObstacle(DungeonData data, Vector2 anchor, bool vertical)
-        {
-            // arch-open is the authored lancet/window module. Its dark aperture is visual depth,
-            // not a doorway: preserve a solid wall plane even if two carved floor regions happen
-            // to approach the same contour closely.
-            const float span = 1.02f;
-            const float depth = .34f;
-            data.AddArchitectureObstacle(vertical
-                ? new Rect(anchor.x - depth * .5f, anchor.y - span * .5f, depth, span)
-                : new Rect(anchor.x - span * .5f, anchor.y - depth * .5f, span, depth));
-        }
-
-        private static List<BoundarySpan> BuildBoundarySpans(IReadOnlyList<DungeonContourSegment> segments)
-        {
-            var units = new List<BoundarySpan>(segments.Count);
-            foreach (var segment in segments)
-            {
-                var vertical = Mathf.Abs(segment.From.x - segment.To.x) < .01f;
-                var fixedCoordinate = vertical ? segment.From.x : segment.From.y;
-                var first = vertical ? segment.From.y : segment.From.x;
-                var second = vertical ? segment.To.y : segment.To.x;
-                units.Add(new BoundarySpan(vertical, fixedCoordinate, Mathf.Min(first, second), Mathf.Max(first, second)));
-            }
-            units.Sort((a, b) =>
-            {
-                var axis = a.Vertical.CompareTo(b.Vertical);
-                if (axis != 0) return axis;
-                var fixedResult = a.Fixed.CompareTo(b.Fixed);
-                return fixedResult != 0 ? fixedResult : a.Start.CompareTo(b.Start);
-            });
-            var spans = new List<BoundarySpan>();
-            foreach (var unit in units)
-            {
-                if (spans.Count > 0)
-                {
-                    var previous = spans[spans.Count - 1];
-                    if (previous.Vertical == unit.Vertical && Mathf.Abs(previous.Fixed - unit.Fixed) < .01f &&
-                        Mathf.Abs(previous.End - unit.Start) < .01f)
-                    {
-                        spans[spans.Count - 1] = new BoundarySpan(previous.Vertical, previous.Fixed,
-                            previous.Start, unit.End);
-                        continue;
-                    }
-                }
-                spans.Add(unit);
-            }
-            return spans;
-        }
-
         private static bool FeatureReplacesWallModule(DungeonData data, Vector2 point)
         {
             foreach (var feature in data.Architecture)
@@ -1213,22 +1048,6 @@ namespace Darkfall.World
                     tangentDistance <= feature.Width * .5f + tangentPadding) return true;
             }
             return false;
-        }
-
-        private readonly struct BoundarySpan
-        {
-            public readonly bool Vertical;
-            public readonly float Fixed;
-            public readonly float Start;
-            public readonly float End;
-
-            public BoundarySpan(bool vertical, float fixedCoordinate, float start, float end)
-            {
-                Vertical = vertical;
-                Fixed = fixedCoordinate;
-                Start = start;
-                End = end;
-            }
         }
 
         private int EdgeHash(Vector2 from, Vector2 to, int sections) =>
@@ -1254,73 +1073,6 @@ namespace Darkfall.World
                 // recognisably made from the same catacomb stone instead of looking flooded.
                 return Color.Lerp(source, new Color(.10f, .10f, .10f, source.a), .38f) * .62f;
             return source;
-        }
-
-        private void CreateArchitectureModule(string role, Vector2 anchor, bool flipX, float scale, int index,
-            float elevation, int visualVariant, int endpointTrim)
-        {
-            var sprite = ArchitectureSpriteLibrary.Module(profile.Id, role);
-            if (sprite == null) return;
-
-            // These modules never move. Project once, after applying the authored baseline,
-            // instead of overwriting the placement offset every frame in IsoVisual.LateUpdate.
-            var visual = new GameObject($"{role} · {index}");
-            visual.transform.SetParent(architectureDecor, false);
-            ArchitectureSpriteLibrary.Placement(profile.Id, role, sprite, out var moduleScale,
-                out var moduleOffset);
-            if (flipX) moduleOffset.x = -moduleOffset.x;
-            visual.transform.position = IsoWorld.Project(anchor) + Vector2.up * elevation + moduleOffset * scale;
-            visual.transform.localScale = new Vector3(scale * moduleScale.x, scale * moduleScale.y, 1f);
-            var renderSprite = sprite;
-            if (endpointTrim != 0)
-            {
-                var sourceTrim = flipX ? -endpointTrim : endpointTrim;
-                var rect = sprite.rect;
-                var pivotPixels = new Vector2(sprite.pivot.x, sprite.pivot.y);
-                if (sourceTrim < 0)
-                {
-                    rect.xMin += 18f;
-                    pivotPixels.x -= 18f;
-                }
-                else rect.xMax -= 18f;
-                var normalizedPivot = new Vector2(pivotPixels.x / rect.width, pivotPixels.y / rect.height);
-                renderSprite = Sprite.Create(sprite.texture, rect, normalizedPivot,
-                    sprite.pixelsPerUnit, 0, SpriteMeshType.FullRect, sprite.border);
-                renderSprite.name = sprite.name + " · trimmed corner shoulder";
-                runtimeSprites.Add(renderSprite);
-            }
-
-            // Authored sprites already contain their own material shading. A restrained unlit pass
-            // keeps carved detail legible in the global darkness; the lit pass still receives local
-            // torches and player light.
-            var readability = visual.AddComponent<SpriteRenderer>();
-            readability.sprite = renderSprite;
-            readability.flipX = flipX;
-            var variantTint = ArchitectureVariantTint(visualVariant);
-            readability.color = new Color(.72f * variantTint.r, .72f * variantTint.g,
-                .72f * variantTint.b, .30f);
-            readability.sortingOrder = IsoWorld.SortingOrder(anchor, 1002);
-            DarkfallRenderMaterials.MakeEmissive(readability);
-
-            var litObject = new GameObject("Local Light Pass");
-            litObject.transform.SetParent(visual.transform, false);
-            var lit = litObject.AddComponent<SpriteRenderer>();
-            lit.sprite = renderSprite;
-            lit.flipX = flipX;
-            lit.color = variantTint;
-            lit.sortingOrder = readability.sortingOrder + 1;
-            DarkfallRenderMaterials.MakeLit(lit);
-            wallFade.Register(anchor, readability, lit);
-        }
-
-        private static Color ArchitectureVariantTint(int variant)
-        {
-            return (variant % 3) switch
-            {
-                1 => new Color(.91f, .86f, .78f, 1f),
-                2 => new Color(.78f, .83f, .87f, 1f),
-                _ => Color.white
-            };
         }
 
         private static Color RoomMaterialTint(DungeonData data, int x, int y, Color source)
@@ -1359,24 +1111,21 @@ namespace Darkfall.World
             return material;
         }
 
-        private void AddContactShadow(List<Vector3> v, List<int> t, List<Color> c, List<Vector2> uv,
-            Vector2 from, Vector2 to)
-        {
-            var a = IsoWorld.Project(from);
-            var b = IsoWorld.Project(to);
-            var normal = Vector2.Perpendicular((b - a).normalized) * .026f;
-            AddScreenQuad(v, t, c, uv, a - normal, b - normal, b + normal, a + normal,
-                new Color(.018f, .016f, .014f, .34f), from, to);
-        }
-
         private static void AddScreenQuad(List<Vector3> v, List<int> t, List<Color> c, List<Vector2> uv,
-            Vector2 a, Vector2 b, Vector2 d, Vector2 e, Color color, Vector2 logicalFrom, Vector2 logicalTo)
+            Vector2 a, Vector2 b, Vector2 d, Vector2 e, Color color, Vector2 logicalFrom, Vector2 logicalTo, Rect? region = null)
         {
             var index = v.Count;
             v.Add(a); v.Add(b); v.Add(d); v.Add(e);
             t.Add(index); t.Add(index + 2); t.Add(index + 1);
             t.Add(index); t.Add(index + 3); t.Add(index + 2);
             c.Add(color); c.Add(color); c.Add(color); c.Add(color);
+            if (region.HasValue)
+            {
+                var rect = region.Value;
+                uv.Add(rect.min); uv.Add(new Vector2(rect.xMax, rect.yMin));
+                uv.Add(rect.max); uv.Add(new Vector2(rect.xMin, rect.yMax));
+                return;
+            }
             var length = Vector2.Distance(logicalFrom, logicalTo) * .16f;
             uv.Add(Vector2.zero); uv.Add(new Vector2(length, 0));
             uv.Add(new Vector2(length, .08f)); uv.Add(new Vector2(0, .08f));
@@ -1407,27 +1156,6 @@ namespace Darkfall.World
             materials.Clear();
             runtimeTextures.Clear();
             runtimeSprites.Clear();
-        }
-
-        private void AddWallFace(List<Vector3> v, List<int> t, List<Color> c, List<Vector2> uv,
-            Vector2 from, Vector2 to, Color color)
-        {
-            var baseFrom = IsoWorld.Project(from);
-            var baseTo = IsoWorld.Project(to);
-            var height = profile.WallHeight;
-            var plinth = height * .18f;
-            var frieze = height * .78f;
-            AddWallBand(v, t, c, uv, baseFrom, baseTo, 0f, plinth, color * .68f, from, to, 0f, .16f);
-            AddWallBand(v, t, c, uv, baseFrom, baseTo, plinth, frieze, color, from, to, .16f, .72f);
-            AddWallBand(v, t, c, uv, baseFrom, baseTo, frieze, height, color * 1.12f, from, to, .72f, .92f);
-
-            var topFrom = baseFrom + Vector2.up * height;
-            var topTo = baseTo + Vector2.up * height;
-            var projected = topTo - topFrom;
-            var crownOffset = Vector2.Perpendicular(projected.normalized) * .105f;
-            if (crownOffset.y < 0f) crownOffset = -crownOffset;
-            AddScreenQuad(v, t, c, uv, topFrom, topTo, topTo + crownOffset, topFrom + crownOffset,
-                color * .92f, from, to);
         }
 
         private static void AddWallBand(List<Vector3> v, List<int> t, List<Color> c, List<Vector2> uv,
@@ -1466,9 +1194,7 @@ namespace Darkfall.World
                 }
                 if (roomIndex % profile.LightEveryRooms == 1)
                 {
-                    if (profile.Id == "ashen-catacombs")
-                        CreateAshenWallSconce(data, bounds, hash, "Biome Wall Torch");
-                    else
+                    if (!CreateWallSconce(data, bounds, "Vault Wall Torch"))
                     {
                         var lightProp = roomIndex % 2 == 0 ? 0 : 8;
                         CreateProp(data, lightProp, new Vector2(bounds.xMin + 1.2f, bounds.yMax - 1.15f),
@@ -1878,9 +1604,7 @@ namespace Darkfall.World
             CreateProp(data, shrineIndex, shrinePosition, .72f,
                 "Arrival Shrine · " + profile.Id, false, structuralDecor);
 
-            if (profile.Id == "ashen-catacombs")
-                CreateAshenWallSconce(data, bounds, hash, "Arrival Wall Torch");
-            else
+            if (!CreateWallSconce(data, bounds, "Arrival Wall Torch"))
             {
                 var lightProp = (hash & 1) == 0 ? 0 : 8;
                 CreateProp(data, lightProp, new Vector2(bounds.xMin + 1.05f, bounds.yMin + 1.05f),
@@ -1971,15 +1695,26 @@ namespace Darkfall.World
             return true;
         }
 
-        private bool CreateAshenWallSconce(DungeonData data, RectInt bounds, int hash, string objectName)
+        private bool CreateWallSconce(DungeonData data, RectInt bounds, string objectName)
         {
-            var upperWall = (hash & 1) == 0;
-            var x = Mathf.Clamp(bounds.center.x + ((hash / 7) % 3 - 1) * 1.4f,
-                bounds.xMin + 1.5f, bounds.xMax - 1.5f);
-            var y = upperWall ? bounds.yMax - .32f : bounds.yMin + .32f;
-            var position = new Vector2(x, y);
-            if (!data.IsFloor(Mathf.FloorToInt(x), upperWall ? bounds.yMax - 1 : bounds.yMin)) return false;
-            if (!CanPlaceDecor(position, .28f)) return false;
+            // Reserve a real, uninterrupted bay. Room bounds may open into a new side
+            // chamber, a corridor or a gate, and cannot be used as mounting points.
+            float best = float.NegativeInfinity;
+            Vector2 position = default;
+            bool vertical = false;
+            foreach (var mount in lampMounts)
+            {
+                var cell = Vector2Int.FloorToInt(mount.point);
+                if (!bounds.Contains(cell) || !CanPlaceDecor(mount.point, .36f) ||
+                    (data.SemanticsAt(cell) & (DungeonCellSemantic.Stair | DungeonCellSemantic.Door |
+                        DungeonCellSemantic.Hazard)) != 0) continue;
+                float score = (mount.plain ? 20f : 0f) - Vector2.Distance(mount.point, bounds.center);
+                if (score <= best) continue;
+                best = score;
+                position = mount.point;
+                vertical = mount.vertical;
+            }
+            if (float.IsNegativeInfinity(best)) return false;
             var sprite = FireFixtureSpriteLibrary.WallSconce;
             if (sprite == null) return false;
 
@@ -1991,11 +1726,11 @@ namespace Darkfall.World
             visual.transform.localScale = Vector3.one * AshenWallSconceScale;
             var renderer = visual.AddComponent<SpriteRenderer>();
             renderer.sprite = sprite;
-            renderer.flipX = !upperWall;
+            renderer.flipX = vertical;
             DarkfallRenderMaterials.MakeLit(renderer);
-            visual.AddComponent<IsoVisual>().Initialize(root.transform, .43f, 1110);
-            AddFlame(visual.transform, new Vector2(upperWall ? .13f : -.13f, .67f), .22f, 9);
-            data.AddLightSource(position, profile.FireTint, 3.9f, .07f);
+            visual.AddComponent<IsoVisual>().Initialize(root.transform, .66f, 1033);
+            AddFlame(visual.transform, new Vector2(vertical ? -.13f : .13f, .67f), .34f, 9);
+            data.AddLightSource(position, profile.FireTint, 3.45f, .07f, .66f + .67f * AshenWallSconceScale);
             RegisterDecor(position, .28f);
             return true;
         }

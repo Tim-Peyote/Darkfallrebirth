@@ -198,7 +198,8 @@ namespace Darkfall.Gameplay
         {
             var factor = kind == DungeonHazardKind.Lava || kind == DungeonHazardKind.EmberSeep
                 ? 1f - FireResistance / 100f : 1f;
-            if (TakeDamage(amount * factor)) ApplyHazardDebuff(kind, damagePerSecond * factor);
+            var contact = HazardStatusStyle(kind) == StatusVisualStyle.Burning ? ContactSound.Combust : ContactSound.Venom;
+            if (TakeDamage(amount * factor, contact)) ApplyHazardDebuff(kind, damagePerSecond * factor);
         }
 
         private static StatusVisualStyle HazardStatusStyle(DungeonHazardKind kind)
@@ -332,7 +333,7 @@ namespace Darkfall.Gameplay
                         4 => "StepGlass",
                         _ => foot == 0 ? "StepStoneA" : "StepStoneB"
                     };
-                    GameManager.Instance.Audio.PlayAt(step, transform.position, .25f);
+                    GameManager.Instance.Audio.PlayAt(step, transform.position, .37f);
                     BattleFeedback.Footfall(transform.position, actualVelocity, biome, foot);
                 }
             }
@@ -367,6 +368,9 @@ namespace Darkfall.Gameplay
             attackDuration = Mathf.Min(.24f, cooldown);
             attackAnimationUntil = Time.time + attackDuration;
             pendingStrike = target;
+            if (hero.heroClass != HeroClass.Mage)
+                GameManager.Instance.Audio.Contact(hero.heroClass == HeroClass.Warrior ?
+                    ContactSound.BladeAir : ContactSound.KnifeAir, transform.position, .41f, true);
             strikeAt = Time.time + attackDuration / 3f; // first strike pose
         }
 
@@ -388,12 +392,13 @@ namespace Darkfall.Gameplay
 
             GameManager.Instance.Disturb(Vector2.Lerp(transform.position, target.transform.position, .65f), .82f);
             var critical = Random.value < CriticalChance;
-            if (target.TakeDamage(Damage * (critical ? 2f : 1f)))
+            var impact = critical ? ContactSound.Crush :
+                hero.heroClass == HeroClass.Warrior ? ContactSound.Cleave : ContactSound.Pierce;
+            if (target.TakeDamage(Damage * (critical ? 2f : 1f), impact, true))
             {
                 BattleFeedback.Strike(transform.position, target.transform.position, critical, false);
                 ApplyElementalEffects(target);
             }
-            GameManager.Instance.Audio.PlayEffect(hero.heroClass == HeroClass.Warrior ? "sword" : "Dagger");
         }
 
         private void ApplyElementalEffects(EnemyController target)
@@ -475,13 +480,14 @@ namespace Darkfall.Gameplay
             }
         }
 
-        public bool TakeDamage(float rawDamage)
+        public bool TakeDamage(float rawDamage, ContactSound impact = ContactSound.Wound)
         {
             if (Health <= 0 || rawDamage <= 0 || DeveloperInvincible || IsInvulnerable ||
                 Time.time < damageInvulnerableUntil) return false;
             if (barrier > 0)
             {
-                GameManager.Instance.Audio.PlayEffect("Ward", .61f);
+                GameManager.Instance.Audio.Contact(rawDamage >= barrier ? ContactSound.ShatterWard :
+                    ContactSound.Guard, transform.position, .85f, true);
                 CombatVfx.SpawnPulse(transform.position, new Color(.52f, .81f, .92f), .76f, .25f);
                 var absorbed = Mathf.Min(barrier, rawDamage);
                 barrier -= absorbed;
@@ -492,7 +498,9 @@ namespace Darkfall.Gameplay
             Health = Mathf.Max(0, Health - Mathf.Max(1, rawDamage - defense));
             damageInvulnerableUntil = Time.time + 1f;
             hitAnimationUntil = Time.time + .22f;
-            GameManager.Instance.Audio.PlayEffect("heroes_hit");
+            GameManager.Instance.Audio.Contact(Time.time < shieldUntil ? ContactSound.Guard : impact,
+                transform.position, .91f, true);
+            GameManager.Instance.Audio.PlayEffect("heroes_hit", .68f);
             GameManager.Instance.NotifyStatsChanged();
             if (Health <= 0) GameManager.Instance.GameOver();
             return Health > 0;

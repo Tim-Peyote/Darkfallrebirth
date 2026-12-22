@@ -87,7 +87,7 @@ namespace Darkfall.World
                 if (OverlapsAny(candidate, rooms)) continue;
 
                 var room = new DungeonRoom { bounds = candidate };
-                CarveRoom(floor, candidate, random, biomeStyle);
+                CarveRoom(floor, candidate);
                 if (rooms.Count > 0) CarveConnection(floor, rooms[rooms.Count - 1].Center, room.Center, random);
                 rooms.Add(room);
             }
@@ -100,8 +100,8 @@ namespace Darkfall.World
                 var second = new DungeonRoom { bounds = new RectInt(size - 12, size - 12, 8, 8) };
                 rooms.Add(first);
                 rooms.Add(second);
-                CarveRoom(floor, first.bounds, random, biomeStyle);
-                CarveRoom(floor, second.bounds, random, biomeStyle);
+                CarveRoom(floor, first.bounds);
+                CarveRoom(floor, second.bounds);
                 CarveConnection(floor, first.Center, second.Center, random);
             }
 
@@ -124,7 +124,7 @@ namespace Darkfall.World
             var arrival = new RectInt(random.Next(4, Mathf.Max(5, size / 3)),
                 random.Next(4, Mathf.Max(5, size / 3)), arrivalSize, arrivalSize);
             rooms.Add(new DungeonRoom { bounds = arrival });
-            CarveRoom(floor, arrival, random, 0);
+            CarveRoom(floor, arrival);
 
             var attempts = targetRooms * 45;
             for (var attempt = 0; attempt < attempts && rooms.Count < targetRooms; attempt++)
@@ -169,7 +169,7 @@ namespace Darkfall.World
                     candidate.yMax >= size - 2 || OverlapsAny(candidate, rooms)) continue;
 
                 var room = new DungeonRoom { bounds = candidate };
-                CarveRoom(floor, candidate, random, 0);
+                CarveRoom(floor, candidate);
                 CarveConnection(floor, rooms[anchorIndex].Center, room.Center, random);
                 rooms.Add(room);
             }
@@ -209,10 +209,66 @@ namespace Darkfall.World
             draft.RepairOperations++;
             draft.RepairOperations += EnsureNonArrivalConnectivity(
                 draft.Floor, draft.Rooms, draft.Rooms[0].bounds);
+            CarveSideHalls(draft);
             draft.ContextRepairOperations = DungeonLayoutRepairPass.Apply(draft.Floor, draft.Rooms);
             draft.RepairOperations += draft.ContextRepairOperations;
             if (draft.BiomeStyle > 0) MoveLongestRouteToExit(draft);
             return arrivalThreshold;
+        }
+
+        // A broad mouth (at least four cells) is a continuation of the hall. It cannot
+        // qualify as a two/three-cell gate. Keep a solid ring around the addition, so
+        // it cannot connect corridors, bypass the arrival lock or change a room centre.
+        private static void CarveSideHalls(DungeonLayoutPlan plan)
+        {
+            var floor = plan.Floor;
+            var arrival = plan.Rooms[0].bounds;
+            var protectedArea = new RectInt(arrival.xMin - 2, arrival.yMin - 2,
+                arrival.width + 4, arrival.height + 4);
+            var normals = new[] { Vector2Int.down, Vector2Int.left, Vector2Int.up, Vector2Int.right };
+            for (int i = 1; i < plan.Rooms.Count; i++)
+            {
+                var room = plan.Rooms[i].bounds;
+                int style = plan.BiomeStyle;
+                int score = ArchitectureRoomScore(i, plan.Seed ^ 0x3B7A02);
+                if (score % 4 == 0) continue;
+                int span = style == 1 || style == 4 ? 6 : style == 0 ? 4 : 5;
+                int depth = style == 2 || style == 3 ? 3 : 2;
+                for (int side = 0; side < 4; side++)
+                {
+                    var normal = normals[(side + (score / 4) % 4) % 4];
+                    bool vertical = normal.x != 0;
+                    var tangent = vertical ? Vector2Int.up : Vector2Int.right;
+                    int length = vertical ? room.height : room.width;
+                    if (length < span + 2) continue;
+                    int inset = style == 3 ? 1 + score % (length - span - 1) : (length - span) / 2;
+                    var root = new Vector2Int(normal.x > 0 ? room.xMax - 1 : room.xMin,
+                        normal.y > 0 ? room.yMax - 1 : room.yMin) + tangent * inset;
+                    bool available = true;
+                    for (int distance = 1; distance <= depth + 1 && available; distance++)
+                    for (int u = -1; u <= span; u++)
+                    {
+                        var p = root + normal * distance + tangent * u;
+                        if (p.x < 1 || p.y < 1 || p.x >= floor.GetLength(0) - 1 ||
+                            p.y >= floor.GetLength(1) - 1 || floor[p.x, p.y] || protectedArea.Contains(p))
+                        {
+                            available = false;
+                            break;
+                        }
+                    }
+                    if (!available) continue;
+                    for (int distance = 1; distance <= depth; distance++)
+                    {
+                        int cut = (style == 2 || style == 4) && distance == depth ? 1 : 0;
+                        for (int u = cut; u < span - cut; u++)
+                        {
+                            var p = root + normal * distance + tangent * u;
+                            floor[p.x, p.y] = true;
+                        }
+                    }
+                    break;
+                }
+            }
         }
 
         private static void ApplySetPieces(DungeonData dungeon, DungeonLayoutPlan draft,
@@ -766,12 +822,9 @@ namespace Darkfall.World
             return false;
         }
 
-        private static void CarveRoom(bool[,] floor, RectInt room, System.Random random, int biomeStyle)
+        private static void CarveRoom(bool[,] floor, RectInt room)
         {
-            // Diablo's macro layout is orthogonal. Its richness comes from connected rooms,
-            // chambers, halls and later context substitutions, not from shaving every room into
-            // a marching-squares polygon. Keeping the base room rectangular gives wall pieces a
-            // stable grammar and makes every corner an actual corner.
+            // Reserve a rectangular core for combat and add wings once the routes are known.
             for (var x = room.xMin; x < room.xMax; x++)
             for (var y = room.yMin; y < room.yMax; y++)
                 floor[x, y] = true;

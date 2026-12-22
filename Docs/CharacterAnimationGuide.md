@@ -10,6 +10,9 @@
 - The nine `creature-*` and three `boss-*` sheets use front, right and back rows. Each row has an idle, two opposing steps and a strike. Windup and hit feedback also use timing, tint and secondary effects. Boss cuts and pivots are measured separately in `BossFrame`.
 - Keep the body grounded when a weapon swings or a wing moves. Inspect the spitter and overhanging weapon overrides in the measurement script after changing an atlas.
 - From the project root, run `python3 Tools/ArtPipeline/measure_frames.py` with Python 3.10+, Pillow and NumPy to regenerate `Resources/Data/frame-metrics.json`. It reads source images without modifying them. Commit the manifest with the art and run `Darkfall > Validate Project`.
+- Run `python3 Tools/ArtPipeline/synthesize_combat.py` with NumPy to rebuild the 42 contact sounds. Each `ContactSound` value has three variants indexed from 0 to 2. Validation checks for a transient in the first 20 ms of each imported clip.
+- Trigger weapon air during windup. Let the damage receiver choose the impact after reflection, immunity and barrier checks. A projectile that hits a wall plays its wall contact separately. An expired projectile stays silent. The sound path is independent of the spark particle budget.
+- Four contact voices serve hero actions and incoming hits, and four serve other nearby sources. Identical area hits share a short time window. A louder source can still replace a quiet one. Use the SFX slider to verify silence while the music continues.
 - To rebuild the original sound cues, use `python3 Tools/ArtPipeline/synthesize_cues.py` with NumPy. This rebuilds 28 one-shot WAVs plus five 13-second ambience loops. Spatial effects pan according to isometric screen position and lose level behind obstacles. Keep music and other effects separate.
 
 ## Walk-cycle contract

@@ -52,7 +52,7 @@ namespace Darkfall.World
         {
             var lightObject = new GameObject($"Shadowed World Light {index}");
             lightObject.transform.SetParent(transform, false);
-            lightObject.transform.position = IsoWorld.Project(source.Position, .18f + dungeon.SurfaceHeight(source.Position));
+            lightObject.transform.position = IsoWorld.Project(source.Position, source.Lift + dungeon.SurfaceHeight(source.Position));
             var light = lightObject.AddComponent<Light2D>();
             light.lightType = Light2D.LightType.Point;
             light.blendStyleIndex = 0;

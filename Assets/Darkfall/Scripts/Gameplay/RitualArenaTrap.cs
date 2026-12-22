@@ -87,6 +87,7 @@ namespace Darkfall.Gameplay
 
         private void Strike(Vector2 anchor, Vector2 playerPosition)
         {
+            GameManager.Instance.Audio.Contact(ContactSound.Rumble, anchor, .74f);
             CombatVfx.SpawnImpact(anchor, ProjectileVisualStyle.Cursed, WarningColor, 1.15f);
             CombatVfx.SpawnPulse(anchor, new Color(1f, .13f, .025f), StrikeRadius, .28f);
             if (Vector2.Distance(anchor, playerPosition) > StrikeRadius) return;

@@ -49,6 +49,7 @@ namespace Darkfall.Gameplay
                     Pickup.SpawnItem(transform.position, player,
                         InventorySystem.CreateFromDefinition(scroll, GameManager.Instance.Depth));
                 CombatVfx.SpawnPulse(transform.position, new Color(.82f, .66f, 1f), 1.55f, .65f);
+                GameManager.Instance.Audio.PlayAt("Seal", transform.position, .66f);
                 altarVisual?.Resolve();
                 enabled = false;
                 return;
@@ -65,6 +66,7 @@ namespace Darkfall.Gameplay
             if (armedAt >= 0f)
             {
                 if (Time.time - armedAt < TelegraphSeconds) return;
+                GameManager.Instance.Audio.Contact(ContactSound.Venom, anchor, .69f);
                 CombatVfx.SpawnImpact(anchor, ProjectileVisualStyle.Cursed, CurseColor, 1.05f);
                 if (Vector2.Distance(anchor, playerPosition) <= CurseRadius)
                     player.ApplyDebuff(2.4f, speed: .72f);

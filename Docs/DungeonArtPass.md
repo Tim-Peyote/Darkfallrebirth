@@ -4,6 +4,27 @@ The generator owns topology and semantics. Biome art only supplies compatible vi
 This keeps every chapter on one set of architectural rules while allowing a different material,
 silhouette and narrative language.
 
+## Runtime masonry in 1.1.1
+
+`DungeonView.Masonry.cs` projects the same unit edges used for movement and line of sight.
+A change of direction, floor height, doorway or stair ends the current run. Tall bays use
+the chapter's height and a stepped plinth. Near edges expose a short coping and the outer
+foundation. Project each face once, register it for occlusion fading and release the mesh
+with its floor.
+
+| Resource in `Resources/Art` | Layout | Usage |
+| --- | --- | --- |
+| `StoneCourses` | 6 × 4 | Whole slabs, split stones, damage, then five inlays and a threshold |
+| `VaultFacades` | 3 × 2 | Five chapter arches and a masonry surface |
+| `VaultReliefs` | 3 × 2 | Five narrative reliefs and a second masonry surface |
+| `VaultPiers` | 5 × 1 | Transparent corner piers, one for each chapter |
+
+Atlas cells run from the top left in reading order. Ground paving sorts at −17, below
+hazard surfaces at −9. Raised paving sorts at 973, below upper hazards and stair treads at
+974. Keep both pairs separate. The four door states share the same 512 px frame with a
+pivot at (256, 128), derived from the fixed jambs. Preserve uniform scale to match the
+2:1 floor slope.
+
 ## Order of generation
 
 1. Carve connected rooms and corridors.

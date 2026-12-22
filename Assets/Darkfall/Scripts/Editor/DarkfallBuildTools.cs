@@ -58,6 +58,24 @@ namespace Darkfall.Editor
                      })
                 failures += Require(Resources.Load<AudioClip>($"Audio/Fx/{effect}") != null,
                     $"Gameplay audio effect is missing: {effect}");
+            foreach (var name in new[] { "StoneCourses", "VaultFacades", "VaultPiers", "VaultReliefs" })
+            {
+                var atlas = Resources.Load<Texture2D>("Art/" + name);
+                failures += Require(atlas != null && atlas.width >= 1500 && atlas.mipmapCount > 1 &&
+                    atlas.wrapMode == TextureWrapMode.Clamp, $"Missing or misconfigured dungeon atlas {name}");
+            }
+            foreach (ContactSound kind in System.Enum.GetValues(typeof(ContactSound)))
+            for (int i = 0; i < 3; i++)
+            {
+                var cue = Resources.Load<AudioClip>("Audio/Fx/" + kind + i);
+                failures += Require(cue != null && cue.length >= .2f && cue.length < 1f,
+                    $"Missing or invalid combat sound {kind}{i}");
+                if (cue == null) continue;
+                cue.LoadAudioData();
+                var start = new float[cue.channels * cue.frequency / 50];
+                failures += Require(cue.GetData(start, 0) && Array.Exists(start, v => Mathf.Abs(v) >= .08f),
+                    $"Silent first 20 ms of combat sound {kind}{i}");
+            }
             failures += Require(Resources.Load<Font>("Fonts/PTSans-Regular") != null, "Body UI font is missing");
             failures += Require(Resources.Load<Font>("Fonts/CormorantGaramond") != null, "Heading UI font is missing");
             failures += ValidateHeroFrames("mage");
@@ -1050,7 +1068,7 @@ namespace Darkfall.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(MainScene, true) };
             PlayerSettings.companyName = "Darkfall Studio";
             PlayerSettings.productName = "Darkfall Depths";
-            PlayerSettings.bundleVersion = "1.1.0";
+            PlayerSettings.bundleVersion = "1.1.1";
             var icon = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Darkfall/ArtSources/DarkfallIcon.png");
             if (icon == null || icon.width != icon.height || icon.width < 1024)
                 throw new InvalidOperationException("Standalone icon must be square and at least 1024 px.");

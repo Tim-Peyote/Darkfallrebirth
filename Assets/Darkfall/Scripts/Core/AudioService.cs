@@ -4,18 +4,32 @@ using UnityEngine;
 
 namespace Darkfall.Core
 {
+    public enum ContactSound
+    {
+        Cleave, Pierce, Crush, Guard, Arrow, Masonry, Combust, Rime,
+        Venom, Wound, ShatterWard, BladeAir, KnifeAir, Rumble
+    }
+
     public sealed class AudioService : MonoBehaviour
     {
         private AudioSource music;
         private AudioSource effects;
         private AudioSource ambience;
-        private readonly AudioSource[] local = new AudioSource[10];
+        private readonly AudioSource[] local = new AudioSource[14];
+        private readonly AudioSource[] contacts = new AudioSource[8];
+        private readonly Dictionary<ContactSound, AudioClip[]> bank = new Dictionary<ContactSound, AudioClip[]>();
+        private readonly Dictionary<(ContactSound, bool), (float time, float gain, int variant)> recent =
+            new Dictionary<(ContactSound, bool), (float, float, int)>();
+        private readonly int[] nextContact = new int[2];
+        private float musicDuck = 1f;
+        private float recoverAt;
         private int voice;
         private float ambienceGain;
         private int variation;
         private AudioClip roomTone;
         private readonly Dictionary<string, AudioClip> cache = new Dictionary<string, AudioClip>();
-        private readonly Dictionary<string, float> effectReadyAt = new Dictionary<string, float>();
+        private readonly Dictionary<string, (float until, float gain)> effectReadyAt =
+            new Dictionary<string, (float, float)>();
         private SaveData settings;
         private bool paused;
         private float musicGain = 1f;
@@ -35,6 +49,21 @@ namespace Darkfall.Core
                 local[i] = gameObject.AddComponent<AudioSource>();
                 local[i].playOnAwake = false;
             }
+            for (int i = 0; i < contacts.Length; i++)
+            {
+                var source = contacts[i] = gameObject.AddComponent<AudioSource>();
+                source.playOnAwake = false;
+                source.priority = 32;
+            }
+            foreach (ContactSound kind in System.Enum.GetValues(typeof(ContactSound)))
+            {
+                var clips = bank[kind] = new AudioClip[3];
+                for (int i = 0; i < clips.Length; i++)
+                {
+                    clips[i] = Load("Audio/Fx/" + kind + i);
+                    if (clips[i] != null) clips[i].LoadAudioData();
+                }
+            }
             SetVolume(volume);
         }
 
@@ -42,10 +71,11 @@ namespace Darkfall.Core
         {
             this.settings = settings;
             AudioListener.volume = settings.audioEnabled ? Mathf.Clamp01(settings.masterVolume) : 0;
-            music.volume = Mathf.Clamp01(settings.musicVolume) * musicGain * (paused ? .35f : 1f);
+            UpdateMusicVolume();
             effects.volume = Mathf.Clamp01(settings.sfxVolume);
             ambience.volume = effects.volume * ambienceGain * (paused ? .21f : 1f);
             foreach (var channel in local) channel.volume = effects.volume;
+            foreach (var channel in contacts) channel.volume = effects.volume;
         }
 
         public void SetPaused(bool value)
@@ -93,8 +123,19 @@ namespace Darkfall.Core
             transition = null;
         }
 
+        private void UpdateMusicVolume()
+        {
+            if (settings != null)
+                music.volume = Mathf.Clamp01(settings.musicVolume) * musicGain * musicDuck * (paused ? .35f : 1f);
+        }
+
         private void Update()
         {
+            if (musicDuck < 1f && Time.unscaledTime >= recoverAt)
+            {
+                musicDuck = Mathf.MoveTowards(musicDuck, 1f, Time.unscaledDeltaTime * 1.65f);
+                UpdateMusicVolume();
+            }
             // Let the old room decay even when the new floor uses the same music.
             var ready = roomTone == ambience.clip;
             var target = ready && roomTone != null ? .29f : 0f;
@@ -106,6 +147,54 @@ namespace Darkfall.Core
                 ambience.Stop();
                 ambience.clip = roomTone;
                 if (roomTone != null) ambience.Play();
+            }
+        }
+
+        // Resolve contacts independently of particle capacity, weapon windups and enemy cries.
+        // Cluster simultaneous area hits, while a louder or direct hit still cuts through.
+        public void Contact(ContactSound kind, Vector2 point, float gain = 1f, bool direct = false)
+        {
+            var game = GameManager.Instance;
+            if (game == null || game.Player == null || gain <= 0f || effects.volume <= 0f) return;
+            Vector2 origin = game.Player.transform.position;
+            var delta = point - origin;
+            var distance = delta.magnitude;
+            if (distance >= 13f) return;
+            gain *= 1f - Mathf.SmoothStep(0f, 1f, distance / 13f);
+            if (!direct && distance > 2f && game.Dungeon != null && !game.Dungeon.HasLineOfSight(origin, point))
+                gain *= .38f;
+            if (gain < .035f) return;
+            var key = (kind, direct);
+            var now = Time.unscaledTime;
+            var found = recent.TryGetValue(key, out var previous);
+            if (found && now < previous.time + (direct ? .034f : .07f) && gain <= previous.gain * 1.28f) return;
+            var clips = bank[kind];
+            var index = found ? (previous.variant + 1) % clips.Length : 0;
+            if (clips[index] == null) return;
+            recent[key] = (now, gain, index);
+
+            // Half the pool is reserved for player actions and damage. Never cut a player
+            // impact short just because a volley has reached the far wall.
+            int start = direct ? 0 : contacts.Length / 2;
+            int size = contacts.Length / 2;
+            int pool = direct ? 0 : 1;
+            int chosen = start + nextContact[pool];
+            for (int i = 0; i < size; i++)
+            {
+                int slot = start + (chosen - start + i) % size;
+                if (!contacts[slot].isPlaying) { chosen = slot; break; }
+            }
+            nextContact[pool] = (chosen - start + 1) % size;
+            var source = contacts[chosen];
+            source.Stop();
+            source.panStereo = Mathf.Clamp(IsoWorld.ProjectDirection(delta).x / 7f, -.75f, .75f);
+            source.pitch = .98f + .02f * index;
+            source.PlayOneShot(clips[index], Mathf.Clamp01(gain) * .81f);
+            if (direct && gain >= .6f)
+            {
+                musicDuck = .71f;
+                recoverAt = now + .065f;
+                UpdateMusicVolume();
             }
         }
 
@@ -131,7 +220,7 @@ namespace Darkfall.Core
         {
             if (string.IsNullOrEmpty(clipName) || gain <= 0f) return;
             var now = Time.unscaledTime;
-            if (effectReadyAt.TryGetValue(clipName, out var readyAt) && now < readyAt) return;
+            if (effectReadyAt.TryGetValue(clipName, out var last) && now < last.until && gain <= last.gain * 1.3f) return;
             var clip = Load("Audio/Fx/" + clipName);
             if (clip == null) return;
             var channel = effects;
@@ -149,7 +238,7 @@ namespace Darkfall.Core
                 }
             }
             channel.PlayOneShot(clip, Mathf.Clamp01(gain) * .83f);
-            effectReadyAt[clipName] = now + EffectCooldown(clipName);
+            effectReadyAt[clipName] = (now + EffectCooldown(clipName), gain);
         }
 
         private static float EffectCooldown(string clipName)

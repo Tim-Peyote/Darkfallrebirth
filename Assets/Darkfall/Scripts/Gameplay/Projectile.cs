@@ -43,6 +43,8 @@ namespace Darkfall.Gameplay
                 if (!game.Dungeon.CanTraverse(current, next, .05f) ||
                     Mathf.Abs(game.Dungeon.SurfaceHeight(next) - sourceElevation) > .30f)
                 {
+                    game.Audio.Contact(ContactSound.Combust, current, .69f, true);
+                    game.Audio.Contact(ContactSound.Masonry, current, .47f);
                     Finish(true);
                     return;
                 }
@@ -50,7 +52,7 @@ namespace Darkfall.Gameplay
                 game.Disturb(next,.38f);
                 var enemy = EnemyController.FindNearest(transform.position, .48f);
                 if (enemy == null) continue;
-                if (enemy.TakeDamage(damage))
+                if (enemy.TakeDamage(damage, ContactSound.Combust, true))
                 {
                     BattleFeedback.Burst(enemy.transform.position, color, 8);
                     onHit?.Invoke(enemy);

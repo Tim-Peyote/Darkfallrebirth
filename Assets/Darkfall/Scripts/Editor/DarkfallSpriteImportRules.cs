@@ -29,6 +29,22 @@ namespace Darkfall.Editor
 
         private void OnPreprocessTexture()
         {
+            if (assetPath == "Assets/Darkfall/Resources/Art/VaultFacades.png" ||
+                assetPath == "Assets/Darkfall/Resources/Art/VaultReliefs.png" ||
+                assetPath == "Assets/Darkfall/Resources/Art/StoneCourses.png" ||
+                assetPath == "Assets/Darkfall/Resources/Art/VaultPiers.png")
+            {
+                var atlas = (TextureImporter)assetImporter;
+                atlas.textureType = TextureImporterType.Default;
+                atlas.alphaIsTransparency = assetPath.EndsWith("VaultPiers.png", System.StringComparison.Ordinal);
+                atlas.mipmapEnabled = true;
+                atlas.wrapMode = TextureWrapMode.Clamp;
+                atlas.filterMode = FilterMode.Trilinear;
+                atlas.textureCompression = TextureImporterCompression.Uncompressed;
+                atlas.maxTextureSize = 2048;
+                atlas.npotScale = TextureImporterNPOTScale.None;
+                return;
+            }
             var launcher = assetPath == "Assets/Darkfall/ArtSources/DarkfallIcon.png";
             var isItem = assetPath.StartsWith(Items, System.StringComparison.Ordinal);
             var menuArt = assetPath == "Assets/Darkfall/Resources/Art/Main.png" ||

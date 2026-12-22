@@ -169,6 +169,7 @@ namespace Darkfall.Gameplay
                 {
                     Slots[i] = Equipment[equipmentIndex];
                     Equipment[equipmentIndex] = null;
+                    GameManager.Instance?.Audio?.PlayEffect("Latch", .32f);
                     Changed?.Invoke();
                     return;
                 }
@@ -206,6 +207,7 @@ namespace Darkfall.Gameplay
             if (equipmentIndex == (int)EquipmentSlot.MainHand && IsTwoHanded(item))
                 Equipment[(int)EquipmentSlot.OffHand] = null;
             for (var i = 0; i < displaced.Count; i++) Slots[destinations[i]] = displaced[i];
+            GameManager.Instance?.Audio?.PlayEffect("Latch", .49f);
             Changed?.Invoke();
             return true;
         }
@@ -225,6 +227,7 @@ namespace Darkfall.Gameplay
             }
             Equipment[equipmentIndex] = backpackItem;
             Slots[backpackIndex] = equipped;
+            GameManager.Instance?.Audio?.PlayEffect("Latch", .35f);
             Changed?.Invoke();
             return true;
         }
@@ -237,6 +240,7 @@ namespace Darkfall.Gameplay
             if ((second == (int)EquipmentSlot.OffHand && IsTwoHanded(Equipment[(int)EquipmentSlot.MainHand])) ||
                 (first == (int)EquipmentSlot.OffHand && IsTwoHanded(Equipment[second]))) return false;
             (Equipment[first], Equipment[second]) = (Equipment[second], Equipment[first]);
+            GameManager.Instance?.Audio?.PlayEffect("Latch", .4f);
             Changed?.Invoke();
             return true;
         }

@@ -15,7 +15,7 @@ namespace Darkfall.Gameplay
         private Color color;
         private ProjectileVisualStyle visualStyle;
         private float sourceElevation;
-        private bool fire, ice;
+        private bool fire, ice, arrow;
 
         public static void Spawn(Vector2 position, Vector2 direction, float damage, float speed, Color color, Action onHit,
             bool arrow = false, bool ice = false, bool fire = false)
@@ -31,10 +31,14 @@ namespace Darkfall.Gameplay
             projectile.expiresAt = Time.time + 4f;
             projectile.onHit = onHit;
             projectile.color = color;
+            projectile.arrow = arrow;
             projectile.fire = fire;
             projectile.ice = ice;
             projectile.visualStyle = CombatVfx.ConfigureProjectile(projectileObject, direction, color, true, 29, arrow);
         }
+
+        private ContactSound Impact => arrow ? ContactSound.Arrow :
+            ice ? ContactSound.Rime : fire ? ContactSound.Combust : ContactSound.Venom;
 
         private void Update()
         {
@@ -50,6 +54,8 @@ namespace Darkfall.Gameplay
                 if (!game.Dungeon.CanTraverse(current, next, .05f) ||
                     Mathf.Abs(game.Dungeon.SurfaceHeight(next) - sourceElevation) > .30f)
                 {
+                    game.Audio.Contact(ContactSound.Masonry, current, .54f);
+                    if (!arrow) game.Audio.Contact(Impact, current, .42f);
                     Finish(true);
                     return;
                 }
@@ -59,7 +65,7 @@ namespace Darkfall.Gameplay
                 if (player == null || Vector2.Distance(transform.position, player.transform.position) >= .45f ||
                     !game.Dungeon.HasLineOfSight(transform.position, player.transform.position)) continue;
                 var resistance = ice ? player.IceResistance : fire ? player.FireResistance : 0f;
-                if (player.TakeDamage(damage * (1f - resistance / 100f)))
+                if (player.TakeDamage(damage * (1f - resistance / 100f), Impact))
                 {
                     BattleFeedback.Burst(player.transform.position, color, 8);
                     onHit?.Invoke();

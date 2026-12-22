@@ -40,6 +40,13 @@ Each landmark grants one choice for the current floor. On touch devices the two 
 
 Ordinary floors gain playable branches, crossings and side rooms. The endpoint is selected on the connected floor graph in the four later chapters. The 5,000-seed suite samples each depth 100 times. Run `python3 Tools/check_progression.py` after the audit to compare mean area and route lengths. Individual floors vary and guardian arenas have their own dimensions.
 
+The generator extends selected rooms into available space after repairing corridors. The
+catacombs use shallow four-cell bays, the foundry has broad galleries, the crypt has
+stepped apses, the garden has offset wings and the sanctum has wide recessed ends.
+The first room keeps its single door. A solid border separates each extension from
+other walkable regions. See [the masonry atlas layout](Docs/DungeonArtPass.md#runtime-masonry-in-111)
+for surface variants, footprint and sorting rules.
+
 The columns of `Art/ChapterDetails` and `Art/Breakables` follow chapter order. Their registration and wall projection live in `ChapterDressing`. Standards and reliefs hang on interior wall faces. Debris and vessels avoid reserved cells, stairs, doors and hazards. A vessel can crack and collapse once via interaction, footsteps, a dash, melee, a spell or a projectile. Vessels have no collision or rewards, so routes and the economy remain intact.
 
 Each chapter has a separate ambient loop, movement sound and break sound. The visual weather and audio variation use independent sequences to keep them out of combat rolls.

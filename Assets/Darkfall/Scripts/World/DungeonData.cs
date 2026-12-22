@@ -274,13 +274,15 @@ namespace Darkfall.World
         public readonly Color Color;
         public readonly float Radius;
         public readonly float Flicker;
+        public readonly float Lift;
 
-        public DungeonLightSource(Vector2 position, Color color, float radius, float flicker)
+        public DungeonLightSource(Vector2 position, Color color, float radius, float flicker, float lift = .18f)
         {
             Position = position;
             Color = color;
             Radius = radius;
             Flicker = flicker;
+            Lift = lift;
         }
     }
 
@@ -622,9 +624,9 @@ namespace Darkfall.World
             return reached;
         }
 
-        public void AddLightSource(Vector2 position, Color color, float radius, float flicker = .1f)
+        public void AddLightSource(Vector2 position, Color color, float radius, float flicker = .1f, float lift = .18f)
         {
-            lightSources.Add(new DungeonLightSource(position, color, radius, flicker));
+            lightSources.Add(new DungeonLightSource(position, color, radius, flicker, lift));
             MarkSemantic(Vector2Int.FloorToInt(position), DungeonCellSemantic.Light);
         }
 

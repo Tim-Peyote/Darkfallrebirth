@@ -55,7 +55,6 @@ namespace Darkfall.Gameplay
                 fx.sparks[fx.count++] = new Spark { start = center, velocity = direction, birth = Time.time,
                     duration = critical ? .19f : .145f, width = critical ? .064f : .039f, color = color, slash = true };
             fx.Emit(center, color, critical ? 15 : 7, direction * .84f, false);
-            GameManager.Instance.Audio.PlayAt("Impact", target, critical ? .87f : .43f);
         }
 
         public static void Footfall(Vector2 point, Vector2 velocity, int chapter, int foot)

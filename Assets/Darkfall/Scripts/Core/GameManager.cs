@@ -150,8 +150,9 @@ namespace Darkfall.Core
                 var cameraObject = new GameObject("Main Camera");
                 cameraObject.tag = "MainCamera";
                 camera = cameraObject.AddComponent<Camera>();
-                cameraObject.AddComponent<AudioListener>();
             }
+            if (FindFirstObjectByType<AudioListener>() == null)
+                camera.gameObject.AddComponent<AudioListener>();
             camera.orthographic = true;
             camera.orthographicSize = 4.65f;
             camera.backgroundColor = new Color(0.008f, 0.01f, 0.025f);

@@ -40,7 +40,7 @@ namespace Darkfall.Gameplay
             door.killsRequired = 2 + Mathf.Clamp((GameManager.Instance?.Depth ?? 1) / 12, 0, 2);
             door.keyId = $"dungeon_key_{GameManager.Instance?.Depth ?? 1}";
 
-            door.closedRenderer = door.CreateVisual("Animated Door", feature.Vertical, .985f);
+            door.closedRenderer = door.CreateVisual("Animated Door", feature.Vertical, 1.12f);
             door.ApplyLockedTint();
 
             // The contour owns both wall cheeks and the authored door owns its complete frame.
@@ -62,11 +62,11 @@ namespace Darkfall.Gameplay
             visual.transform.SetParent(transform, false);
             var renderer = visual.AddComponent<SpriteRenderer>();
             renderer.sprite = DungeonDoorSpriteLibrary.Closed;
-            visual.transform.localScale = Vector3.one * scale;
+            visual.transform.localScale = new Vector3(scale, scale, 1f);
             renderer.flipX = flipX;
             renderer.color = Color.white;
             DarkfallRenderMaterials.MakeLit(renderer);
-            visual.AddComponent<IsoVisual>().Initialize(transform, 0f, 1004, false);
+            visual.AddComponent<IsoVisual>().Initialize(transform, dungeon.BoundaryHeight(transform.position), 1004, false);
             return renderer;
         }
 
@@ -100,6 +100,7 @@ namespace Darkfall.Gameplay
             }
             if (opening >= .72f && obstacleId != 0)
             {
+                GameManager.Instance.Audio.Contact(ContactSound.Masonry, transform.position, .43f);
                 dungeon.RemoveDynamicObstacle(obstacleId);
                 obstacleId = 0;
             }

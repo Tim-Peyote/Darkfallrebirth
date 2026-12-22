@@ -66,21 +66,21 @@ namespace Darkfall.World
                 (x[chapter+1] - 1) * sx, (970 - y[row]) * sy);
         }
 
-        public void Hang(DungeonResolvedWallModule module, int index, Transform parent)
+        public void Hang(DungeonResolvedWallModule module, int index, Transform parent, float height)
         {
-            if (module.Kind != DungeonWallModuleKind.Face || (index + module.Variant) % 6 != 0) return;
+            if (module.Kind != DungeonWallModuleKind.Face) return;
             var anchor = module.Anchor;
             var normal = module.Vertical ? Vector2.right : Vector2.up;
             var cell = Vector2Int.FloorToInt(anchor + normal * .5f);
             if (!data.IsFloor(cell.x, cell.y) ||
                 data.HasSemantic(cell, DungeonCellSemantic.Stair | DungeonCellSemantic.Door)) return;
-            var row = (index / 6 + module.Variant) % 2;
+            var row = (index + module.Variant) % 2;
             var key = row * 2 + (module.Vertical ? 1 : 0);
             if (mounts[key] == null) mounts[key] = Mount(row, module.Vertical, relief.mainTexture as Texture2D);
             var go = new GameObject(row == 0 ? "Chapter standard" : "Carved effigy");
             go.transform.SetParent(parent, false);
             go.transform.position = IsoWorld.Project(anchor + normal * .055f) +
-                Vector2.up * (data.BoundaryHeight(anchor) + .80f);
+                Vector2.up * (data.BoundaryHeight(anchor) + height * .84f);
             go.AddComponent<MeshFilter>().sharedMesh = mounts[key];
             var face = go.AddComponent<MeshRenderer>();
             face.sharedMaterial = relief;
@@ -91,7 +91,7 @@ namespace Darkfall.World
         private Mesh Mount(int row, bool vertical, Texture2D texture)
         {
             var rect = Region(texture, DetailX, DetailY, row);
-            float h = row == 0 ? .78f : .68f, w = row == 0 ? .30f : .25f, dy = vertical ? w * .5f : -w * .5f;
+            float h = row == 0 ? 1.16f : .96f, w = row == 0 ? .41f : .36f, dy = vertical ? w * .5f : -w * .5f;
             var uv = new Rect(rect.x / texture.width, rect.y / texture.height,
                 rect.width / texture.width, rect.height / texture.height);
             return new Mesh

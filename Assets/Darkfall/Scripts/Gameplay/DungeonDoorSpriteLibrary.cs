@@ -7,8 +7,7 @@ namespace Darkfall.Gameplay
     public static class DungeonDoorSpriteLibrary
     {
         private const string Root = "Sprites/Interactables/DungeonDoor/";
-        // The arch is a landmark module: its crown must read above the ordinary wall cap while
-        // the low side wings still overlap the neighbouring wall sockets.
+        // The door has a two-cell opening and shares the walls’ 2:1 projection.
         private const float PixelsPerUnit = 230f;
         private static readonly Dictionary<string, Sprite> Cache = new Dictionary<string, Sprite>();
 
@@ -25,10 +24,10 @@ namespace Darkfall.Gameplay
             texture.wrapMode = TextureWrapMode.Clamp;
             // Every state is authored on the same square canvas. FullRect prevents Unity from
             // changing the renderer geometry as the transparent doorway grows between frames.
-            // The post-projection pass seats the centre of the threshold baseline at 89.458 px.
-            // Side sockets rise/fall from that point at the exact 1:2 dimetric slope.
+            // Fit the baseline through the fixed jambs, not the moving leaf. The two
+            // outer feet at (96,208) and (416,48) intersect x=256 at y=128.
             var sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height),
-                new Vector2(.5f, 89.458333f / 512f), PixelsPerUnit, 0, SpriteMeshType.FullRect);
+                new Vector2(.5f, 128f / 512f), PixelsPerUnit, 0, SpriteMeshType.FullRect);
             sprite.name = "Dungeon Door · " + name;
             Cache[name] = sprite;
             return sprite;
