@@ -34,7 +34,7 @@ namespace Darkfall.Gameplay
                 : ProjectileVisualStyle.Arcane;
             var visual = new GameObject("Animated Projectile Visual");
             visual.transform.SetParent(root.transform, false);
-            visual.transform.localScale = Vector3.one * (style == ProjectileVisualStyle.Arcane ? .58f : .68f);
+            visual.transform.localScale = Vector3.one * (style == ProjectileVisualStyle.Arcane ? .46f : .68f);
             if (style != ProjectileVisualStyle.Arcane)
             {
                 var projectedDirection = IsoWorld.ProjectDirection(direction).normalized;
@@ -64,16 +64,16 @@ namespace Darkfall.Gameplay
             }
             var renderer = visual.AddComponent<SpriteRenderer>();
             renderer.sortingOrder = sortingOrder;
-            renderer.color = Color.Lerp(Color.white, tint, hostile ? .61f : .28f);
+            renderer.color = Color.Lerp(Color.white, tint, hostile ? .37f : .08f);
             DarkfallRenderMaterials.MakeEmissive(renderer);
             var frames = LoadFrames("Projectiles", style);
             renderer.sprite = frames[0];
             visual.AddComponent<SheetAnimation>().Initialize(renderer, frames, 14f, true, false,
-                style == ProjectileVisualStyle.Arcane);
+                true);
 
             var trail = visual.AddComponent<TrailRenderer>();
-            trail.time = .092f;
-            trail.startWidth = style == ProjectileVisualStyle.Arcane ? .084f : .066f;
+            trail.time = .125f;
+            trail.startWidth = style == ProjectileVisualStyle.Arcane ? .118f : .074f;
             trail.endWidth = 0f;
             trail.minVertexDistance = .035f;
             trail.numCornerVertices = 3;
@@ -107,6 +107,8 @@ namespace Darkfall.Gameplay
             DarkfallRenderMaterials.MakeEmissive(renderer);
             var frames = LoadFrames("Impacts", style);
             renderer.sprite = frames[0];
+            renderer.color = Color.Lerp(Color.white, tint, .18f);
+            root.AddComponent<FadeSprite>().Initialize(renderer, .325f, 1f);
             root.AddComponent<SheetAnimation>().Initialize(renderer, frames, 13f, false, true, false);
             var light = root.AddComponent<Light2D>();
             light.lightType = Light2D.LightType.Point;
@@ -144,6 +146,21 @@ namespace Darkfall.Gameplay
             return root;
         }
 
+        public static void BurnAway(Vector2 position, SpriteRenderer source, float scale, bool boss)
+        {
+            var game = GameManager.Instance;
+            var root = new GameObject("Ash remains");
+            root.transform.SetParent(game.LevelRoot, false);
+            root.transform.position = IsoWorld.Project(position, game.Dungeon.SurfaceHeight(position));
+            root.transform.localScale = Vector3.one * scale;
+            var view = root.AddComponent<SpriteRenderer>();
+            view.sprite = source.sprite;
+            view.flipX = source.flipX;
+            view.sharedMaterial = DarkfallRenderMaterials.Ash;
+            view.sortingOrder = IsoWorld.SortingOrder(position,1009);
+            root.AddComponent<FadeSprite>().Initialize(view,boss ? .91f : .52f,1f);
+        }
+
         public static void SpawnAfterimage(Vector2 position, Sprite sprite, Color color, Vector2 facing,
             bool flip = false, float scale = 1f)
         {
@@ -170,7 +187,8 @@ namespace Darkfall.Gameplay
             var root = new GameObject("Status VFX · " + status);
             root.transform.SetParent(target, false);
             var projectileStyle = status == StatusVisualStyle.Freeze || status == StatusVisualStyle.Drenched ? ProjectileVisualStyle.Shard :
-                status == StatusVisualStyle.Stun || status == StatusVisualStyle.Ward ? ProjectileVisualStyle.Arcane :
+                status == StatusVisualStyle.Stun || status == StatusVisualStyle.Ward ||
+                status == StatusVisualStyle.Burning || status == StatusVisualStyle.ArcaneCharge ? ProjectileVisualStyle.Arcane :
                 ProjectileVisualStyle.Cursed;
             var color = status == StatusVisualStyle.Freeze ? new Color(.28f, .78f, 1f) :
                 status == StatusVisualStyle.Stun ? new Color(1f, .78f, .24f) :
@@ -180,7 +198,7 @@ namespace Darkfall.Gameplay
                 status == StatusVisualStyle.Drenched ? new Color(.1f, .62f, .72f) :
                 status == StatusVisualStyle.Corrosion ? new Color(.55f, .74f, .08f) :
                 status == StatusVisualStyle.Void ? new Color(.62f, .12f, .88f) :
-                status == StatusVisualStyle.Ward ? new Color(1f, .58f, .16f) :
+                status == StatusVisualStyle.Ward || status == StatusVisualStyle.ArcaneCharge ? new Color(1f, .58f, .16f) :
                 status == StatusVisualStyle.Dash ? new Color(.64f, .3f, .92f) : new Color(.78f, .28f, 1f);
             var renderer = root.AddComponent<SpriteRenderer>();
             renderer.sprite = LoadFrames("Impacts", projectileStyle)[0];
@@ -220,7 +238,6 @@ namespace Darkfall.Gameplay
             if (target == null) return;
             var root = new GameObject("Ability Aura");
             root.transform.SetParent(target, false);
-            root.AddComponent<IsoVisual>().Initialize(target, .03f, 970);
             var ring = root.AddComponent<LineRenderer>();
             ring.loop = true;
             ring.useWorldSpace = false;
@@ -228,6 +245,7 @@ namespace Darkfall.Gameplay
             ring.widthMultiplier = .035f;
             ring.sharedMaterial = LineMaterial;
             ring.sortingOrder = 17;
+            root.AddComponent<IsoVisual>().Initialize(target, .03f, 970);
             for (var i = 0; i < ring.positionCount; i++)
             {
                 var angle = i * Mathf.PI * 2f / ring.positionCount;
@@ -282,16 +300,21 @@ namespace Darkfall.Gameplay
         {
             var key = group + "/" + style;
             if (Frames.TryGetValue(key, out var cached)) return cached;
-            var styleName = style.ToString().ToLowerInvariant();
+            var atlas = Resources.Load<Texture2D>("Art/Sorcery");
+            var projectile = group == "Projectiles";
+            var row = projectile && style == ProjectileVisualStyle.Arcane ? 0 : (int)style + 1;
             var result = new Sprite[4];
+            var size = atlas.width / 4f;
             for (var i = 0; i < result.Length; i++)
             {
-                var texture = Resources.Load<Texture2D>($"Sprites/VFX/{group}/{styleName}/frame_{i + 1}");
-                if (texture == null) { result[i] = RuntimeAssets.Glow; continue; }
-                texture.filterMode = FilterMode.Point;
-                texture.wrapMode = TextureWrapMode.Clamp;
-                result[i] = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height),
-                    Vector2.one * .5f, 256f, 0, SpriteMeshType.FullRect);
+                // Compact hostile bolts use the coalesced core of their own detonation.
+                var compact = projectile && row != 0;
+                var col = compact ? 0 : i;
+                var margin = compact ? .178f : .023f;
+                var rect = new Rect((col + margin) * size, (3 - row + margin) * size,
+                    size * (1f - 2f * margin), size * (1f - 2f * margin));
+                result[i] = Sprite.Create(atlas, rect, Vector2.one * .5f, size, 0, SpriteMeshType.FullRect);
+                result[i].name = key + i;
             }
             Frames[key] = result;
             return result;

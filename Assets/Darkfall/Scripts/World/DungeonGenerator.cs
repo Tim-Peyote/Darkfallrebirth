@@ -114,7 +114,8 @@ namespace Darkfall.World
             var size = Mathf.Clamp(balance.mapSize + Mathf.FloorToInt(depth * 1.5f), 30, 72);
             var floor = new bool[size, size];
             var rooms = new List<DungeonRoom>();
-            var targetRooms = random.Next(12 + depth / 3, 17 + depth / 2);
+            var targetRooms = depth <= 50 ? random.Next(14, 16) + (depth - 1) * 2 / 3 :
+                random.Next(30, 36) + (depth - 1) % 10;
 
             // Catacombs grow from one burial chamber into short neighbouring branches. This is
             // intentionally different from scattering rectangles across the whole map and then
@@ -210,6 +211,7 @@ namespace Darkfall.World
                 draft.Floor, draft.Rooms, draft.Rooms[0].bounds);
             draft.ContextRepairOperations = DungeonLayoutRepairPass.Apply(draft.Floor, draft.Rooms);
             draft.RepairOperations += draft.ContextRepairOperations;
+            if (draft.BiomeStyle > 0) MoveLongestRouteToExit(draft);
             return arrivalThreshold;
         }
 
@@ -701,6 +703,43 @@ namespace Darkfall.World
                 new DungeonRoom { bounds = new RectInt(23, 14, 2, 2) }
             });
             return dungeon;
+        }
+
+        // A chapel across a chasm can be close in pixels yet far by foot. Select the exit
+        // by actual four-neighbour distance after arrival protection and corridor repairs.
+        private static void MoveLongestRouteToExit(DungeonLayoutPlan plan)
+        {
+            var floor = plan.Floor;
+            var w = floor.GetLength(0);
+            var h = floor.GetLength(1);
+            var distances = new int[w, h];
+            var queue = new Queue<Vector2Int>();
+            var first = plan.Rooms[0].Center;
+            distances[first.x, first.y] = 1;
+            queue.Enqueue(first);
+            var directions = new[] { Vector2Int.left, Vector2Int.right, Vector2Int.up, Vector2Int.down };
+            while (queue.Count > 0)
+            {
+                var p = queue.Dequeue();
+                foreach (var direction in directions)
+                {
+                    var n = p + direction;
+                    if ((uint)n.x >= w || (uint)n.y >= h || !floor[n.x, n.y] || distances[n.x, n.y] > 0) continue;
+                    distances[n.x, n.y] = distances[p.x, p.y] + 1;
+                    queue.Enqueue(n);
+                }
+            }
+            var farthest = 1;
+            var best = 0;
+            for (var i = 1; i < plan.Rooms.Count; i++)
+            {
+                var cell = plan.Rooms[i].Center;
+                if (distances[cell.x, cell.y] <= best) continue;
+                best = distances[cell.x, cell.y];
+                farthest = i;
+            }
+            var last = plan.Rooms.Count - 1;
+            (plan.Rooms[last], plan.Rooms[farthest]) = (plan.Rooms[farthest], plan.Rooms[last]);
         }
 
         private static void MakeFarthestRoomLast(List<DungeonRoom> rooms)

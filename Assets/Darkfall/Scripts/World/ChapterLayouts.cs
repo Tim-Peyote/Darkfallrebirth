@@ -19,7 +19,7 @@ namespace Darkfall.World
         private ChapterLayouts(GameBalance balance, int depth, int seed, int style)
         {
             random = new Random(seed);
-            var size = Mathf.Clamp(balance.mapSize + Mathf.FloorToInt(depth * 1.5f), style < 3 ? 72 : 98, 120);
+            var size = Mathf.Clamp(balance.mapSize + Mathf.FloorToInt(depth * 1.5f), style == 1 ? 74 : style < 4 ? 96 : 120, 120);
             centre = size / 2;
             signX = random.Next(2) == 0 ? 1 : -1;
             signY = random.Next(2) == 0 ? 1 : -1;
@@ -39,6 +39,7 @@ namespace Darkfall.World
                 case 4: layout.Sanctum(); break;
                 default: throw new System.ArgumentOutOfRangeException(nameof(style));
             }
+            layout.GrowWings();
             layout.plan.LoopConnections = layout.links - layout.nodes.Count + 1;
             return layout.plan;
         }
@@ -63,6 +64,65 @@ namespace Darkfall.World
             DungeonGenerator.CarveAxisCorridor(plan.Floor, a, bend, width);
             DungeonGenerator.CarveAxisCorridor(plan.Floor, bend, b, width);
             links++;
+        }
+
+        // Grow floor area rather than empty borders. Each stamp consumes the remaining area
+        // budget and joins the existing graph before decoration, doors, hazards and repairs.
+        private void GrowWings()
+        {
+            var step = (plan.Depth - 1) % 10;
+            var target = plan.BiomeStyle switch
+            {
+                1 => 1330 + step * 65,
+                2 => 1940 + step * 78,
+                3 => 2660 + step * 90,
+                _ => 3510 + step * 112
+            };
+            var edge = (centre - 8) / 13;
+            var directions = new[] { Vector2Int.left, Vector2Int.right, Vector2Int.down, Vector2Int.up };
+            var origin = new Vector2Int();
+            foreach (var node in nodes)
+                if (node.Value == 0) { origin = node.Key; break; }
+            var options = new List<Vector2Int>(4);
+            var chains = new List<Vector2Int>(nodes.Keys);
+            var floor = plan.Floor;
+            var area = 0;
+            foreach (var cell in floor) if (cell) area++;
+            var attempts = 0;
+            while (area + 34 < target && chains.Count > 1 && attempts++ < 180)
+            {
+                var idx = random.Next(1, chains.Count);
+                var from = chains[idx];
+                options.Clear();
+                foreach (var direction in directions)
+                {
+                    var q = from + direction;
+                    if (Mathf.Abs(q.x) > edge || Mathf.Abs(q.y) > edge ||
+                        nodes.ContainsKey(q) || (q - origin).sqrMagnitude <= 1) continue;
+                    options.Add(q);
+                }
+                if (options.Count == 0) { chains.RemoveAt(idx); continue; }
+                var to = options[random.Next(options.Count)];
+                var width = plan.BiomeStyle == 1 ? 11 : random.Next(8, 12);
+                var height = plan.BiomeStyle == 4 ? width : random.Next(7, 11);
+                if (target - area < 75) { width = 7; height = 7; }
+                Room(to.x, to.y, width, height, plan.BiomeStyle == 4 ? 0 : 1);
+                chains.Add(to);
+                Link(from.x, from.y, to.x, to.y, plan.BiomeStyle == 1 ? 3 : 2);
+                // Islands get an occasional second bridge. Sanctum galleries favour loops.
+                if (random.Next(100) < (plan.BiomeStyle == 4 ? 64 : 32))
+                {
+                    foreach (var direction in directions)
+                    {
+                        var neighbour = to + direction;
+                        if (neighbour == from || neighbour == origin || !nodes.ContainsKey(neighbour)) continue;
+                        Link(to.x, to.y, neighbour.x, neighbour.y);
+                        break;
+                    }
+                }
+                area = 0;
+                foreach (var cell in floor) if (cell) area++;
+            }
         }
 
         // Two long production lines, transverse gantries and optional service bays.

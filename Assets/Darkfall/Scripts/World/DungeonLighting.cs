@@ -483,6 +483,8 @@ namespace Darkfall.World
         private float density;
         private Vector2 drift;
         private float emissionAccumulator;
+        private readonly System.Random weather = new System.Random(97403);
+        private float WeatherDraw() => (float)weather.NextDouble();
 
         public void Initialize(DungeonData data, PlayerController target, DungeonVisualProfile profile)
         {
@@ -612,7 +614,8 @@ namespace Darkfall.World
                 smokeMaterial.SetFloat("_ClearInner", .32f);
                 smokeMaterial.SetFloat("_ClearOuter", 1.55f);
             }
-            emissionAccumulator += Time.unscaledDeltaTime * Mathf.Lerp(8f, 14f,
+            if (Time.deltaTime <= 0f) return;
+            emissionAccumulator += Time.deltaTime * Mathf.Lerp(8f, 14f,
                 Mathf.InverseLerp(.5f, 1.7f, density));
             while (emissionAccumulator >= 1f)
             {
@@ -624,7 +627,7 @@ namespace Darkfall.World
 
         private void EmitVisibleParticle()
         {
-            var ray = Random.Range(0, contourDistances.Length);
+            var ray = weather.Next(contourDistances.Length);
             var allowed = contourDistances[ray];
             // Corridors often give most rays less than two logical cells before a wall. The old
             // threshold therefore switched atmosphere off exactly at room-to-corridor throats.
@@ -633,23 +636,25 @@ namespace Darkfall.World
             var inner = Mathf.Min(1.45f, allowed * .48f);
             var outer = allowed * .86f;
             if (outer <= inner + .04f) return;
-            var distance = Mathf.Lerp(inner, outer, Mathf.Sqrt(Random.value));
+            var distance = Mathf.Lerp(inner, outer, Mathf.Sqrt(WeatherDraw()));
             var logicalOffset = contourDirections[ray] * distance;
             var world = (Vector2)player.transform.position + logicalOffset;
             if (IsSafeArrival(world)) return;
             var projectedOffset = (Vector2)IsoWorld.ProjectDirection(logicalOffset);
-            var projectedVelocity = (Vector2)IsoWorld.ProjectDirection(drift + Random.insideUnitCircle * .018f);
+            var bearing = WeatherDraw() * 2f * Mathf.PI;
+            var variation = new Vector2(Mathf.Cos(bearing),Mathf.Sin(bearing)) * (.018f * Mathf.Sqrt(WeatherDraw()));
+            var projectedVelocity = IsoWorld.ProjectDirection(drift + variation);
             var distanceFade = Mathf.InverseLerp(.35f, 7.5f, distance);
             var alpha = Mathf.Lerp(.13f, .34f, distanceFade) * density;
             var emit = new ParticleSystem.EmitParams
             {
                 position = (Vector2)transform.position + projectedOffset,
                 velocity = projectedVelocity,
-                startLifetime = Random.Range(9f, 15f),
+                startLifetime = 9f + 6f * WeatherDraw(),
                 // Mostly small torn wisps with occasional broad banks read as suspended volume;
                 // hundreds of equally large billboards collapsed into a flat coloured overlay.
-                startSize = Mathf.Lerp(.86f, 3.65f, Mathf.Pow(Random.value, 1.65f)),
-                rotation = Random.Range(0f, 360f),
+                startSize = Mathf.Lerp(.86f, 3.65f, Mathf.Pow(WeatherDraw(), 1.65f)),
+                rotation = WeatherDraw() * 360f,
                 startColor = new Color(tint.r, tint.g, tint.b, alpha)
             };
             particles.Emit(emit, 1);

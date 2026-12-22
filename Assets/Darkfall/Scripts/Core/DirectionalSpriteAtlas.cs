@@ -8,11 +8,11 @@ namespace Darkfall.Core
     public static class DirectionalSpriteAtlas
     {
         private const int Columns = 8;
-        // Authored side cycles are contact A, passing A, contact B, passing B.
-        private static readonly int[] HeroWalkOrder = { 1, 2, 3, 4 };
-        private static readonly int[] HeroIdleOrder = { 1, 2, 3, 4, 3, 2 };
+        // Passing poses bracket the two longer strides in each authored profile.
+        private static readonly int[] Breathing = { 0, 0, 1, 2, 2, 1, 0, 3, 3, 0 };
+        private static readonly int[] Stride = { 1, 2, 4, 3 };
+        private static readonly string[] HeroRows = { "down", "right", "left", "up" };
         private static readonly Dictionary<string, Sprite[]> Cache = new Dictionary<string, Sprite[]>();
-        private static readonly Dictionary<string, Sprite> HeroCache = new Dictionary<string, Sprite>();
         private static readonly Dictionary<string, int> EnemyRightRows = new Dictionary<string, int>
         {
             { "enemy-melee-v2", 2 }, { "enemy-ranged-v2", 2 }, { "enemy-caster-v2", 1 },
@@ -21,12 +21,6 @@ namespace Darkfall.Core
             { "enemy-ember-revenant-v1", 2 }, { "enemy-drowned-sentinel-v1", 1 },
             { "enemy-spore-stalker-v1", 1 }, { "enemy-obsidian-acolyte-v1", 1 }
         };
-        private static readonly string[] HeroFrames =
-        {
-            "idle_1", "idle_2", "idle_3", "idle_4", "walk_1", "walk_2", "walk_3", "walk_4",
-            "attack_1", "attack_2", "attack_3", "hurt_1", "hurt_2"
-        };
-
         public static Sprite Get(string sheet, Vector2 facing, CharacterMotion motion, float time)
         {
             return Get(sheet, facing, motion, time, out _);
@@ -70,12 +64,9 @@ namespace Darkfall.Core
             return Get(sheet, Vector2.down, CharacterMotion.Idle, 0f) ?? GameSpriteAtlas.Hero(heroClass);
         }
 
-        public static bool HasCompleteHeroLayout(string hero)
-        {
-            foreach (var direction in new[] { "down", "up", "left", "right" })
-                if (FrameMetrics.Get(hero + "/" + direction)?.frames?.Length != 39) return false;
-            return true;
-        }
+        public static bool HasCompleteHeroLayout(string hero) =>
+            FrameMetrics.Get("hero-" + hero)?.frames?.Length == 4 * 8 * 7 &&
+            FrameMetrics.Get("hero-" + hero + "-idle")?.frames?.Length == 4 * 4 * 7;
 
         public static bool HasEnemyDirectionConvention(string sheet) =>
             EnemyRightRows.ContainsKey(sheet) || FrameMetrics.Get(sheet)?.frames?.Length == 84;
@@ -105,60 +96,38 @@ namespace Darkfall.Core
             var hero = HeroName(sheet);
             if (hero == null) return false;
 
-            var horizontal = Mathf.Abs(facing.x) > Mathf.Abs(facing.y);
-            string direction;
-            if (horizontal)
+            var row = Mathf.Abs(facing.x) > Mathf.Abs(facing.y)
+                ? (facing.x < 0f ? 2 : 1) : facing.y > 0f ? 3 : 0;
+            if (motion == CharacterMotion.Idle && time >= .38f)
             {
-                // Heroes carry asymmetric weapons and authored left/right actions exist. Mirroring
-                // the right side moved the staff, sword and shield to the wrong hand and discarded
-                // the reviewed left gait, attack and hit frames.
-                direction = facing.x < 0f ? "left" : "right";
+                var rest = Load(hero == "hero-warrior" ? "hero-warrior-idle" :
+                    hero == "hero-rogue" ? "hero-rogue-idle" : "hero-mage-idle");
+                if (rest != null)
+                {
+                    sprite = rest[row * 4 + Breathing[Mathf.FloorToInt((time - .38f) * 4f) % Breathing.Length]];
+                    return sprite != null;
+                }
             }
-            else direction = facing.y > 0f ? "up" : "down";
-
-            var index = MotionFrame(motion, time);
-            var frame = HeroFrames[index];
-            if (direction == "left" && index < 4) frame = "idle";
-            var path = $"Sprites/Characters/{hero}/{direction}/{frame}";
-            if (HeroCache.TryGetValue(path, out sprite)) return sprite != null;
-            var texture = Resources.Load<Texture2D>(path);
-            if (texture == null)
+            var poses = Load(hero);
+            if (poses == null) return false;
+            var column = motion switch
             {
-                HeroCache[path] = null;
-                return false;
-            }
-
-            texture.filterMode = FilterMode.Bilinear;
-            texture.wrapMode = TextureWrapMode.Clamp;
-            var metrics = FrameMetrics.Get(hero + "/" + direction);
-            sprite = metrics.HeroFrame(texture, index,
-                hero == "mage" ? 1.28f : hero == "warrior" ? 1.32f : 1.16f);
-            sprite.name = $"{hero}-{direction}-{frame}";
-            HeroCache[path] = sprite;
-            return true;
+                CharacterMotion.Walk => Stride[Mathf.FloorToInt(time * 8f) % 4],
+                CharacterMotion.Attack => time < .08f ? 5 : time < .19f ? 6 : 0,
+                CharacterMotion.Hit => time < .17f ? 7 : 0,
+                _ => 0
+            };
+            sprite = poses[row * 8 + column];
+            return sprite != null;
         }
 
-        private static string HeroName(string sheet)
+        private static string HeroName(string sheet) => sheet switch
         {
-            switch (sheet)
-            {
-                case "mage-v2": return "mage";
-                case "warrior-v2": return "warrior";
-                case "rogue-v2": return "rogue";
-                default: return null;
-            }
-        }
-
-        private static int MotionFrame(CharacterMotion motion, float time)
-        {
-            switch (motion)
-            {
-                case CharacterMotion.Walk: return 3 + HeroWalkOrder[Mathf.FloorToInt(time * 8f) % 4];
-                case CharacterMotion.Attack: return 8 + Mathf.Clamp(Mathf.FloorToInt(time * 12.5f), 0, 2);
-                case CharacterMotion.Hit: return 11 + Mathf.Clamp(Mathf.FloorToInt(time * 9f), 0, 1);
-                default: return HeroIdleOrder[Mathf.FloorToInt(time * 2.4f) % HeroIdleOrder.Length] - 1;
-            }
-        }
+            "mage-v2" => "hero-mage",
+            "warrior-v2" => "hero-warrior",
+            "rogue-v2" => "hero-rogue",
+            _ => null
+        };
 
         private static Sprite BossFrame(string sheet, Vector2 facing, CharacterMotion motion, float time,
             out bool flipX)
@@ -217,6 +186,12 @@ namespace Darkfall.Core
             var layout = FrameMetrics.Get(sheet);
             if (layout == null) return null;
             var result = layout.Slice(texture);
+            if (sheet.StartsWith("hero-", System.StringComparison.Ordinal))
+            {
+                var width = result.Length / HeroRows.Length;
+                for (var i = 0; i < result.Length; i++)
+                    result[i].name = $"{sheet}-{HeroRows[i / width]}-{i % width}";
+            }
             Cache[sheet] = result;
             return result;
         }

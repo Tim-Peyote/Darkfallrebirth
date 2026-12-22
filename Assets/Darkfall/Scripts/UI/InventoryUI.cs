@@ -14,6 +14,8 @@ namespace Darkfall.UI
     {
         private static readonly string[] EquipmentNames =
             { "ГОЛОВА", "ОСНОВНАЯ\nРУКА", "БРОНЯ", "ВТОРАЯ\nРУКА", "АМУЛЕТ", "ПЕРЧАТКИ", "КОЛЬЦО I", "ПОЯС", "БОТИНКИ", "КОЛЬЦО II" };
+        private static readonly string[] EmptySlotArt =
+            { "helmet", "sword", "plate", "shield", "amulet", "gloves", "ring", "belt", "boots", "ring" };
         private static readonly string[] CharacterStatLabels =
             { "ЗДОРОВЬЕ", "УРОН", "ЗАЩИТА", "ШАНС КРИТА", "СОПР. ОГНЮ", "СОПР. ЛЬДУ" };
 
@@ -66,7 +68,7 @@ namespace Darkfall.UI
 
         private void Update()
         {
-            if (game.Player != null && GameInput.InventoryPressed && (visible || !game.IsBlockingModal)) Toggle();
+            if (game.Player != null && GameInput.InventoryPressed && (visible || !game.IsPaused)) Toggle();
         }
 
         public void Toggle()
@@ -234,6 +236,23 @@ namespace Darkfall.UI
                 var slot = CreateSlot(equipmentGrid, item, blocked ? "ЗАНЯТО\nДВУРУЧНЫМ" : item == null ? EquipmentNames[i] : Glyph(item.kind), 0, 86);
                 SetRect(slot.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(78, 78), positions[i] * .88f);
                 if (blocked) MarkUnavailable(slot, "");
+                else if (item == null)
+                {
+                    var stamp = new GameObject("Slot engraving", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+                    stamp.transform.SetParent(slot.transform, false);
+                    stamp.sprite = ItemSpriteAtlas.Get(EmptySlotArt[i]);
+                    stamp.preserveAspect = true;
+                    stamp.raycastTarget = false;
+                    stamp.color = new Color(.86f,.77f,.63f,.55f);
+                    SetRect(stamp.rectTransform, Vector2.one * .5f, Vector2.one * .5f,
+                        new Vector2(42,42), new Vector2(0,11));
+                    var caption = slot.GetComponentInChildren<Text>();
+                    caption.text = caption.text.Replace("ОСНОВНАЯ\nРУКА","ОРУЖИЕ").Replace("ВТОРАЯ\nРУКА","ВТОРАЯ");
+                    caption.color = new Color(.76f,.69f,.57f);
+                    caption.alignment = TextAnchor.MiddleCenter;
+                    SetRect(caption.rectTransform, Vector2.one * .5f, Vector2.one * .5f,
+                        new Vector2(74,18),new Vector2(0,-23));
+                }
                 slot.AddComponent<InventorySlotInteraction>().Configure(InventoryDragArea.Equipment, index, item,
                     () =>
                     {
@@ -586,7 +605,7 @@ namespace Darkfall.UI
             equipmentHero.preserveAspect = true;
             equipmentHero.color = new Color(.94f, .91f, .84f, .92f);
             equipmentHero.raycastTarget = false;
-            SetRect(equipmentHero.rectTransform, new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(225, 330), new Vector2(0, -34));
+            SetRect(equipmentHero.rectTransform, new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(204, 298), new Vector2(0, -47));
             equipmentGrid = new GameObject("Equipment Slots", typeof(RectTransform)).GetComponent<RectTransform>();
             equipmentGrid.SetParent(equipmentPanel.transform, false);
             Stretch(equipmentGrid);

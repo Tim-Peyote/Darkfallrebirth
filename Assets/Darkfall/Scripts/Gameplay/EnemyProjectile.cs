@@ -54,6 +54,7 @@ namespace Darkfall.Gameplay
                     return;
                 }
                 transform.position = next;
+                game.Disturb(next,.38f);
                 var player = game.Player;
                 if (player == null || Vector2.Distance(transform.position, player.transform.position) >= .45f ||
                     !game.Dungeon.HasLineOfSight(transform.position, player.transform.position)) continue;

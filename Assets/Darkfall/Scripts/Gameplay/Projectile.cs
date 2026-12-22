@@ -47,6 +47,7 @@ namespace Darkfall.Gameplay
                     return;
                 }
                 transform.position = next;
+                game.Disturb(next,.38f);
                 var enemy = EnemyController.FindNearest(transform.position, .48f);
                 if (enemy == null) continue;
                 if (enemy.TakeDamage(damage))

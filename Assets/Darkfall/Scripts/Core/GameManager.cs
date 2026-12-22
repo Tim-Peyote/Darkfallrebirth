@@ -101,6 +101,12 @@ namespace Darkfall.Core
 
         private void Update()
         {
+            if (Player != null && (Input.GetKeyDown(KeyCode.M) ||
+                (runtimeUI.MapOpen && Input.GetKeyDown(KeyCode.Escape))))
+            {
+                runtimeUI.ToggleMap();
+                return;
+            }
             if (Input.GetKeyDown(KeyCode.Escape) && Player != null)
             {
                 if (InventoryUI.Instance != null && InventoryUI.Instance.IsOpen) InventoryUI.Instance.Close();
@@ -121,7 +127,19 @@ namespace Darkfall.Core
             if (Player == null || IsPaused || Player.IsStunned || Player.Health <= 0) return;
             if (!string.IsNullOrEmpty(DungeonDoor.HintNearest(Player))) DungeonDoor.InteractNearest(Player);
             else if (ExitPortal.DistanceToNearest(Player) <= 1.45f) ExitPortal.InteractNearest(Player);
-            else if (Landmark == null || !Landmark.Activate(alternate)) TreasureChest.InteractNearest(Player);
+            else if (Landmark == null || !Landmark.Activate(alternate))
+            {
+                if (TreasureChest.DistanceToNearest(Player) <= 1.35f) TreasureChest.InteractNearest(Player);
+                else Disturb(Player.transform.position, 1.2f);
+            }
+        }
+
+        public bool VesselInReach => Player != null && dungeonView != null &&
+            dungeonView.Dressing.Shatter(Player.transform.position, 1.2f, true);
+
+        public void Disturb(Vector2 point, float radius)
+        {
+            if (!IsPaused && dungeonView != null) dungeonView.Dressing.Shatter(point, radius);
         }
 
         private static void SetupCamera()
@@ -135,7 +153,7 @@ namespace Darkfall.Core
                 cameraObject.AddComponent<AudioListener>();
             }
             camera.orthographic = true;
-            camera.orthographicSize = 5.55f;
+            camera.orthographicSize = 4.65f;
             camera.backgroundColor = new Color(0.008f, 0.01f, 0.025f);
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.transform.position = new Vector3(0, 0, -10);
@@ -228,11 +246,7 @@ namespace Darkfall.Core
             else
             {
                 var enemyBudget = EnemyBudgetForDepth(Balance, Depth);
-                // Later chapters have compact routes now. Keep the existing depth curve as a
-                // ceiling, with space to retreat even on the smallest late-game maps.
-                if (Depth > 10)
-                    enemyBudget = Mathf.Min(enemyBudget, Mathf.Max(Balance.baseEnemyCount,
-                        Dungeon.FloorCellCount / Mathf.Max(29, 42 - Depth / 3)));
+                // Growth is carried by rooms and wings. Retain the full progression budget.
                 if (Dungeon.TryGetSetPiece(DungeonSetPieceKind.EliteArena, out var eliteArena) && enemyBudget > 0)
                 {
                     var ritualTrap = SpawnRitualArenaTrap(eliteArena);
@@ -324,7 +338,8 @@ namespace Darkfall.Core
                 var point = setPiece.Anchor + offsets[i];
                 var cell = Vector2Int.FloorToInt(point);
                 if (!Dungeon.IsFloor(cell.x, cell.y) ||
-                    !Dungeon.CanOccupy(Dungeon.CellCenter(cell), .22f) || !occupiedSpawns.Add(cell)) continue;
+                    dungeonView.Dressing.At(cell) || !Dungeon.CanOccupy(Dungeon.CellCenter(cell), .22f) ||
+                    !occupiedSpawns.Add(cell)) continue;
                 var enemy = SpawnEnemy(cell, false, setPiece.Kind);
                 if (setPiece.Kind == DungeonSetPieceKind.EliteArena)
                     enemy.OverrideDirectionalSheet("enemy-ritual-guardian-v1");
@@ -352,6 +367,7 @@ namespace Darkfall.Core
                     var n = (first + i) % slots;
                     cell = new Vector2Int(bounds.xMin + 1 + n % width, bounds.yMin + 1 + n / width);
                     if ((Dungeon.SemanticsAt(cell) & reserved) != 0 || occupiedSpawns.Contains(cell) ||
+                        dungeonView.Dressing.At(cell) ||
                         !Dungeon.CanOccupy(Dungeon.CellCenter(cell), .25f)) continue;
                     occupiedSpawns.Add(cell);
                     return true;
@@ -464,7 +480,8 @@ namespace Darkfall.Core
         {
             SessionKills++;
             Save.totalKills++;
-            Audio.PlayAt("enemy_die", position, boss ? 1f : .65f);
+            Audio.PlayAt("enemy_die", position, boss ? 1f : .54f);
+            Audio.PlayAt("KillingBlow", position, boss ? .9f : .47f);
             var goldChance = boss ? 1f : reward >= 30 ? .6f : .3f;
             Vector2 DropPoint(Vector2 offset) =>
                 Dungeon.CanTraverse(position, position + offset, .09f) ? position + offset : position;
@@ -805,6 +822,10 @@ namespace Darkfall.Core
             Check(Gold == 0 && Inventory != null && Inventory.Count("potion") == 0,
                 "new run did not reset economy and inventory");
 
+            runtimeUI.ToggleMap();
+            Check(runtimeUI.MapOpen && IsPaused && Time.timeScale == 0, "floor map did not suspend play");
+            runtimeUI.ToggleMap();
+            Check(!runtimeUI.MapOpen && !IsPaused && Time.timeScale == 1, "floor map did not restore play");
             var startingHealth = Player.Health;
             Player.AddBarrier(5f);
             Check(!Player.TakeDamage(5f) && Player.Barrier == 0 && Player.Health == startingHealth,
@@ -987,11 +1008,12 @@ namespace Darkfall.Core
             {
                 var oldHero = SelectedHero;
                 var start = Time.realtimeSinceStartup;
+                var testedVessels = 0;
+                foreach (var hero in new[] { HeroClass.Mage, HeroClass.Warrior, HeroClass.Rogue })
                 for (var depth = 1; depth <= 50; depth++)
                 {
                     Depth = depth;
-                    SelectedHero = depth % 3 == 0 ? HeroClass.Warrior :
-                        depth % 3 == 1 ? HeroClass.Mage : HeroClass.Rogue;
+                    SelectedHero = hero;
                     BuildLevel(false);
                     var currentRoot = LevelRoot;
                     yield return null;
@@ -1004,6 +1026,21 @@ namespace Darkfall.Core
                     if (GuardianAlive)
                         Check(Vector2.Distance(floorGuardian.transform.position, ExitPortal.Active.transform.position) >= 2f,
                             $"depth {depth}: guardian covers the exit");
+                    if (!GuardianAlive)
+                    {
+                        Check(EnemyController.Count == EnemyBudgetForDepth(Balance, depth),
+                            $"depth {depth}: population below the planned budget");
+                        var dressing = dungeonView.Dressing;
+                        if (dressing.Count > 0)
+                        {
+                            testedVessels++;
+                            var point = dressing.FirstPosition;
+                            var before = dressing.Count;
+                            Check(dressing.Shatter(point,.25f,true) && dressing.Count == before &&
+                                  dressing.Shatter(point,.25f) && !dressing.Shatter(point,.25f) &&
+                                  dressing.Count == before - 1, $"depth {depth}: vessel must break exactly once");
+                        }
+                    }
                     var living = EnemyController.Living;
                     for (var i = 0; i < living.Count; i++)
                     {
@@ -1017,7 +1054,8 @@ namespace Darkfall.Core
                     Check(Player.AbilityCooldownRemaining > 0, $"depth {depth}: class ability failed");
                 }
                 SelectedHero = oldHero;
-                Debug.Log($"DARKFALL_FLOORS: instantiated 50 levels, three classes, five arenas in {Time.realtimeSinceStartup - start:F1}s");
+                Check(testedVessels > 0, "no breakable vessels appeared in the entire campaign");
+                Debug.Log($"DARKFALL_FLOORS: 50 depths x 3 classes, 150 floors, {testedVessels} shatter checks in {Time.realtimeSinceStartup - start:F1}s");
             }
 
             Save.topRecords.Clear();

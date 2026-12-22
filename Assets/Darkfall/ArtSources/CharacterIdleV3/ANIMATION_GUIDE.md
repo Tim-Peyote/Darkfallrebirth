@@ -1,6 +1,6 @@
-# Character Select Idle Animation
+# Archived character selection animation
 
-- Runtime frames: `Assets/Darkfall/Resources/Sprites/UIHeroIdle/<hero>/idle_1..4.png`.
+- Archived frames under `Assets/Darkfall/ArtSources/ArchivedFrames/UIHeroIdle/<hero>/idle_1..4.png`.
 - Every frame is exactly 256×256 with at least a 2 px transparent gutter.
 - The silhouette is centered horizontally and placed on the same bottom baseline.
 - Playback sequence is `1 → 2 → 3 → 4 → 3 → 2` at 3 frames per second.

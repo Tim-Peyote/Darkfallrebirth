@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Darkfall.World;
 using UnityEngine;
 
 namespace Darkfall.Core
@@ -7,6 +8,12 @@ namespace Darkfall.Core
     {
         private AudioSource music;
         private AudioSource effects;
+        private AudioSource ambience;
+        private readonly AudioSource[] local = new AudioSource[10];
+        private int voice;
+        private float ambienceGain;
+        private int variation;
+        private AudioClip roomTone;
         private readonly Dictionary<string, AudioClip> cache = new Dictionary<string, AudioClip>();
         private readonly Dictionary<string, float> effectReadyAt = new Dictionary<string, float>();
         private SaveData settings;
@@ -20,6 +27,14 @@ namespace Darkfall.Core
             music = gameObject.AddComponent<AudioSource>();
             effects = gameObject.AddComponent<AudioSource>();
             music.loop = true;
+            ambience = gameObject.AddComponent<AudioSource>();
+            ambience.loop = true;
+            ambience.volume = 0;
+            for (int i = 0; i < local.Length; i++)
+            {
+                local[i] = gameObject.AddComponent<AudioSource>();
+                local[i].playOnAwake = false;
+            }
             SetVolume(volume);
         }
 
@@ -29,6 +44,8 @@ namespace Darkfall.Core
             AudioListener.volume = settings.audioEnabled ? Mathf.Clamp01(settings.masterVolume) : 0;
             music.volume = Mathf.Clamp01(settings.musicVolume) * musicGain * (paused ? .35f : 1f);
             effects.volume = Mathf.Clamp01(settings.sfxVolume);
+            ambience.volume = effects.volume * ambienceGain * (paused ? .21f : 1f);
+            foreach (var channel in local) channel.volume = effects.volume;
         }
 
         public void SetPaused(bool value)
@@ -44,6 +61,9 @@ namespace Darkfall.Core
 
         public void PlayMusic(string clipName)
         {
+            var chapter = clipName == "boss" ? ((GameManager.Instance.Depth - 1) / 10) % 5 + 1 :
+                int.TryParse(clipName, out var track) ? track : 0;
+            roomTone = chapter > 0 && chapter <= 5 ? Load("Audio/Fx/Ambience" + chapter) : null;
             var clip = Load("Audio/" + clipName);
             if (clip == null || requested == clip && music.isPlaying) return;
             requested = clip;
@@ -73,22 +93,62 @@ namespace Darkfall.Core
             transition = null;
         }
 
-        public void PlayAt(string clipName, Vector2 source, float gain = 1f)
+        private void Update()
         {
-            var player = GameManager.Instance?.Player;
-            if (player == null) return;
-            var distance = Vector2.Distance(source, player.transform.position);
-            if (distance < 12f) PlayEffect(clipName, gain * (1f - Mathf.SmoothStep(0f, 1f, distance / 12f)));
+            // Let the old room decay even when the new floor uses the same music.
+            var ready = roomTone == ambience.clip;
+            var target = ready && roomTone != null ? .29f : 0f;
+            if (ready && ambienceGain == target) return;
+            ambienceGain = Mathf.MoveTowards(ambienceGain, target, Time.unscaledDeltaTime * (ready ? .32f : 1.25f));
+            ambience.volume = effects.volume * ambienceGain * (paused ? .21f : 1f);
+            if (!ready && ambienceGain <= 0f)
+            {
+                ambience.Stop();
+                ambience.clip = roomTone;
+                if (roomTone != null) ambience.Play();
+            }
         }
 
-        public void PlayEffect(string clipName, float gain = 1f)
+        public void PlayAt(string clipName, Vector2 source, float gain = 1f)
         {
-            if (string.IsNullOrEmpty(clipName)) return;
+            var game = GameManager.Instance;
+            if (game == null || game.Player == null) return;
+            var listener = (Vector2)game.Player.transform.position;
+            var delta = source - listener;
+            var distance = delta.magnitude;
+            if (distance >= 12f) return;
+            var level = gain * (1f - Mathf.SmoothStep(0f, 1f, distance / 12f));
+            if (level < .02f) return;
+            if (distance > 2f && game.Dungeon != null && !game.Dungeon.HasLineOfSight(listener,source))
+                level *= .42f;
+            // Panning must follow projected screen X, not the dungeon's diagonal X axis.
+            Play(clipName, level, Mathf.Clamp(IsoWorld.ProjectDirection(delta).x / 7f, -.8f, .8f));
+        }
+
+        public void PlayEffect(string clipName, float gain = 1f) => Play(clipName, gain, null);
+
+        private void Play(string clipName, float gain, float? pan)
+        {
+            if (string.IsNullOrEmpty(clipName) || gain <= 0f) return;
             var now = Time.unscaledTime;
             if (effectReadyAt.TryGetValue(clipName, out var readyAt) && now < readyAt) return;
             var clip = Load("Audio/Fx/" + clipName);
             if (clip == null) return;
-            effects.PlayOneShot(clip, Mathf.Clamp01(gain) * .83f);
+            var channel = effects;
+            if (pan.HasValue)
+            {
+                for (int i = 0; i < local.Length; i++)
+                {
+                    voice = (voice + 1) % local.Length;
+                    if (local[voice].isPlaying) continue;
+                    channel = local[voice];
+                    channel.panStereo = pan.Value;
+                    variation = (variation + 5) % 11;
+                    channel.pitch = .956f + variation * .0088f;
+                    break;
+                }
+            }
+            channel.PlayOneShot(clip, Mathf.Clamp01(gain) * .83f);
             effectReadyAt[clipName] = now + EffectCooldown(clipName);
         }
 
@@ -105,6 +165,9 @@ namespace Darkfall.Core
                 case "Ward":
                 case "Rite":
                 case "Threat": return .34f;
+                case "Brand": return .18f;
+                case "Clay": case "Censer": case "Porcelain": case "Husk": case "Shards":
+                case "KillingBlow": return .10f;
                 case "Impact": return .075f;
                 case "StepWet":
                 case "StepMetal": return .13f;

@@ -2,28 +2,30 @@
 
 ## Runtime contract
 
-- Heroes have four authored views. Keep the left and right hands distinct. Each view loads four walk, three attack and two hit frames. Down, up and right have four idle frames, while left uses one static `idle.png`.
-- Hero textures import at up to 256 px. The source canvas can be larger. A single median height per view and per-frame foot registration preserve scale and ground contact. Gameplay collider sizes are independent.
+- Each of the three heroes has an action atlas and an idle atlas in `Resources/Sprites/Directional`. The rows face down, right, left and up. Keep authored shield and weapon handedness on both sides.
+- Action columns 0–7 hold the ready stance, four strides, anticipation, contact and recovery from damage. Movement plays columns 1, 2, 4 and 3. The first strike pose coincides with the damage check or projectile launch.
+- Each idle row has four poses. The character settles after 0.38 seconds and breathes on a ten-beat cycle. Store previews use the same poses with unscaled time and registered feet.
+- The six atlases contain 144 hero poses. Import them at native dimensions with bilinear filtering, no mipmaps, and the 2048 px upper limit. Recheck face, grip, boot and hem positions whenever changing the source. Collision stays in logical dungeon units.
 - Original enemy sheets use 8 columns and 4 rows. Register the canonical right-facing row in `DirectionalSpriteAtlas`. The two sides of each enemy use the same poses mirrored in the renderer.
 - The nine `creature-*` and three `boss-*` sheets use front, right and back rows. Each row has an idle, two opposing steps and a strike. Windup and hit feedback also use timing, tint and secondary effects. Boss cuts and pivots are measured separately in `BossFrame`.
 - Keep the body grounded when a weapon swings or a wing moves. Inspect the spitter and overhanging weapon overrides in the measurement script after changing an atlas.
 - From the project root, run `python3 Tools/ArtPipeline/measure_frames.py` with Python 3.10+, Pillow and NumPy to regenerate `Resources/Data/frame-metrics.json`. It reads source images without modifying them. Commit the manifest with the art and run `Darkfall > Validate Project`.
-- To rebuild the original sound cues, use `python3 Tools/ArtPipeline/synthesize_cues.py` with NumPy. This overwrites the 18 generated WAVs. Keep music and other effects separate.
+- To rebuild the original sound cues, use `python3 Tools/ArtPipeline/synthesize_cues.py` with NumPy. This rebuilds 28 one-shot WAVs plus five 13-second ambience loops. Spatial effects pan according to isometric screen position and lose level behind obstacles. Keep music and other effects separate.
 
 ## Walk-cycle contract
 
-1. `walk_1` — first contact pose.
-2. `walk_2` — first passing pose.
-3. `walk_3` — opposite contact pose.
-4. `walk_4` — opposite passing pose.
+1. Column 1 — first contact pose.
+2. Column 2 — first passing pose.
+3. Column 4 — opposite contact pose.
+4. Column 3 — opposite passing pose.
 
-Frames 1 and 3 must visibly use opposite leading legs. Frames 2 and 4 must transfer body weight
+Beats 1 and 3 must visibly use opposite leading legs. Beats 2 and 4 must transfer body weight
 between those contacts. The head and torso may bob, but the foot-contact line must not move.
 
 ## Asset checks
 
 - No neighbouring animation cell may leak into an exported PNG.
-- Canvas, PPU, filter mode and alpha treatment are identical for the complete character set.
+- Compute pixels per unit from the registered body height. Maintain the same visual scale across directions.
 - Transparent gutter differences are handled by authored layout metadata, not by moving colliders.
 - Attack flourishes, weapons and coat tails are not used to calculate the foot pivot.
 - Switching direction on the same logical position must not make the actor float or sink.
@@ -33,6 +35,6 @@ between those contacts. The head and torso may bob, but the foot-contact line mu
 ## Acceptance pass
 
 For every hero, enemy and boss, review idle, walk, attack and hit while facing down, up, right and
-mirrored left. Test direction changes while moving, movement into walls, attack during movement and
+left. Only mirror sheets with a canonical side row. Test direction changes while moving, movement into walls, attack during movement and
 return from hit to idle. A clip is accepted only when scale, pivot, phase and gameplay hit direction
 remain stable.

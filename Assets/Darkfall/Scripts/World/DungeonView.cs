@@ -19,6 +19,7 @@ namespace Darkfall.World
         private readonly List<Material> materials = new List<Material>();
         private readonly List<Texture2D> runtimeTextures = new List<Texture2D>();
         private readonly List<Sprite> runtimeSprites = new List<Sprite>();
+        public ChapterDressing Dressing { get; private set; }
         private DungeonVisualProfile profile;
         private ArchitectureOcclusionFade wallFade;
         private float FloorUvScale => profile.Id == "ember-vaults" ? .184f :
@@ -54,6 +55,8 @@ namespace Darkfall.World
             DungeonWallTileResolver.Resolve(data, data.GenerationInfo != null ? data.GenerationInfo.seed : depth);
             var contour = DungeonContour.Build(data);
             architectureDecor = CreateGroup(transform, "Architecture · " + profile.Id);
+            Dressing = architectureDecor.gameObject.AddComponent<ChapterDressing>();
+            Dressing.Initialize(data, profile);
             BuildContextFloorTiles(data);
             BuildRaisedFloorCaps(data);
             BuildElevationRisers(data);
@@ -72,7 +75,45 @@ namespace Darkfall.World
             BuildMiniSets(data);
             BuildDecor(data);
             BuildBiomeEvents(data);
+            FurnishPerimeter(data, depth);
             data.CompleteGenerationStage(DungeonGenerationStage.TileResolution);
+        }
+
+        private void FurnishPerimeter(DungeonData data, int depth)
+        {
+            const DungeonCellSemantic reserved = DungeonCellSemantic.EventReserved |
+                DungeonCellSemantic.NoDecor | DungeonCellSemantic.Stair | DungeonCellSemantic.Door |
+                DungeonCellSemantic.Light | DungeonCellSemantic.Hazard | DungeonCellSemantic.Portal;
+            var random = new System.Random(data.GenerationInfo?.seed ?? depth);
+            for (int i = 0; i < data.Rooms.Count; i++)
+            {
+                var bounds = data.Rooms[i].bounds;
+                if (bounds.width < 4 || bounds.height < 4) continue;
+                bool vessel = i == 0 || random.Next(3) == 0;
+                var count = vessel ? 2 : 1;
+                for (int j = 0; j < count; j++)
+                for (int attempt = 0; attempt < 14; attempt++)
+                {
+                    int x = random.Next(bounds.xMin + 1, bounds.xMax - 1);
+                    int y = random.Next(bounds.yMin + 1, bounds.yMax - 1);
+                    switch (random.Next(4))
+                    {
+                        case 0: x = bounds.xMin; break;
+                        case 1: x = bounds.xMax - 1; break;
+                        case 2: y = bounds.yMin; break;
+                        default: y = bounds.yMax - 1; break;
+                    }
+                    var cell = new Vector2Int(x,y);
+                    var point = data.CellCenter(cell);
+                    if ((data.SemanticsAt(cell) & reserved) != 0 ||
+                        !data.CanOccupy(point,.28f) || !CanPlaceDecor(point,.48f) ||
+                        (point - data.CellCenter(data.StartCell)).sqrMagnitude < 2.25f ||
+                        (point - data.CellCenter(data.ExitCell)).sqrMagnitude < 4f) continue;
+                    Dressing.Place(cell, vessel && j == 0, clutterDecor, random.Next(12));
+                    RegisterDecor(point,.48f);
+                    break;
+                }
+            }
         }
 
         private void ReserveRuntimeScenarioFootprints(DungeonData data)
@@ -1055,6 +1096,7 @@ namespace Darkfall.World
             foreach (var module in data.ResolvedWallModules)
             {
                 if (FeatureReplacesWallModule(data, module.Anchor)) continue;
+                Dressing.Hang(module, moduleIndex, architectureDecor);
                 var role = module.Kind == DungeonWallModuleKind.Broken ? "wall-broken" :
                     module.Kind == DungeonWallModuleKind.Niche ? "wall-niche" :
                     module.Kind == DungeonWallModuleKind.Arcade ? "arcade" :
@@ -1342,7 +1384,7 @@ namespace Darkfall.World
 
         public void Clear()
         {
-            for (var i = transform.childCount - 1; i >= 0; i--) Destroy(transform.GetChild(i).gameObject);
+            for (var i = transform.childCount - 1; i >= 0; i--) Release(transform.GetChild(i).gameObject);
             ReleaseAssets();
         }
 

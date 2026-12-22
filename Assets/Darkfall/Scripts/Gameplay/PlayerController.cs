@@ -27,7 +27,7 @@ namespace Darkfall.Gameplay
         private EnemyController pendingStrike;
         private float strikeAt;
         private float attackDuration = .24f;
-        private float walkTime;
+        private float walkTime, idleTime;
         private int lastFoot;
         private float abilityReadyAt;
         private float shieldUntil;
@@ -87,6 +87,7 @@ namespace Darkfall.Gameplay
             visual.SetParent(transform, false);
             spriteRenderer = visual.gameObject.AddComponent<SpriteRenderer>();
             spriteRenderer.sprite = DirectionalSpriteAtlas.HeroPortrait(hero.heroClass);
+            idleTime = .38f;
             spriteRenderer.color = Color.white;
             spriteRenderer.sortingOrder = 20;
             DarkfallRenderMaterials.MakeLit(spriteRenderer);
@@ -103,7 +104,7 @@ namespace Darkfall.Gameplay
             silhouette = outline.AddComponent<SpriteRenderer>();
             silhouette.sortingOrder = 29400;
             silhouette.enabled = false;
-            DarkfallRenderMaterials.MakeEmissive(silhouette);
+            silhouette.sharedMaterial = DarkfallRenderMaterials.Spirit;
             directionalSheet = hero.heroClass == HeroClass.Mage ? "mage-v2" :
                 hero.heroClass == HeroClass.Warrior ? "warrior-v2" : "rogue-v2";
             gameObject.AddComponent<CircleCollider2D>().radius = 0.45f;
@@ -228,8 +229,16 @@ namespace Darkfall.Gameplay
             if (gameplayCamera == null) return;
             var target = IsoWorld.Project((Vector2)transform.position) +
                          Vector2.up * (dungeon != null ? dungeon.SurfaceHeight(transform.position) : 0f);
-            // Keep the orthographic pixel scale stable. Track motion, without per-frame zoom.
+            // The zoom belongs to the camera. It survives floor transitions and never affects
+            // simulation units, fog range or the hit test.
             if (GameManager.Instance != null && GameManager.Instance.IsPaused) return;
+            if (Input.mousePresent && !Application.isMobilePlatform)
+            {
+                var wheel = Input.mouseScrollDelta.y;
+                if (Mathf.Abs(wheel) > .001f)
+                    gameplayCamera.orthographicSize = Mathf.Clamp(gameplayCamera.orthographicSize -
+                        Mathf.Clamp(wheel, -2f, 2f) * .23f, 3.2f, 6.5f);
+            }
             UpdateSilhouette(target);
             var lead = IsoWorld.ProjectDirection(actualVelocity) * .06f;
             cameraMotionOffset = Vector2.Lerp(cameraMotionOffset, Vector2.ClampMagnitude(lead, .30f),
@@ -253,17 +262,17 @@ namespace Darkfall.Gameplay
                 if ((point - (Vector2)transform.position).sqrMagnitude > 11f ||
                     IsoWorld.SortingOrder(point, actor.IsBoss ? 1025 : 1015) < order) continue;
                 var diff = foot - IsoWorld.Project(point) - Vector2.up * dungeon.SurfaceHeight(point);
-                if (Mathf.Abs(diff.x) > (actor.IsBoss ? .90f : .38f) || diff.y < -.24f ||
-                    diff.y > (actor.IsBoss ? 1.06f : .55f)) continue;
+                if (Mathf.Abs(diff.x) > (actor.IsBoss ? 1.12f : .45f) || diff.y < -.32f ||
+                    diff.y > (actor.IsBoss ? 1.65f : .76f)) continue;
                 occluded = true;
                 break;
             }
             if (!occluded && silhouetteAlpha <= 0f) return;
-            silhouetteAlpha = Mathf.MoveTowards(silhouetteAlpha, occluded ? .78f : 0f, 10f * Time.deltaTime);
+            silhouetteAlpha = Mathf.MoveTowards(silhouetteAlpha, occluded ? .95f : 0f, 10f * Time.deltaTime);
             silhouette.enabled = silhouetteAlpha > 0;
             silhouette.sprite = spriteRenderer.sprite;
             silhouette.flipX = spriteRenderer.flipX;
-            silhouette.color = new Color(1f, .87f, .64f, silhouetteAlpha * spriteRenderer.color.a);
+            silhouette.color = new Color(1f, .79f, .51f, silhouetteAlpha * spriteRenderer.color.a);
         }
 
         private void UpdateFacing(Vector2 movement)
@@ -299,6 +308,7 @@ namespace Darkfall.Gameplay
             for (var i = 0; i < steps; i++)
                 current = DungeonMovement.ResolveStep(dungeon, current, step, .22f, i % 2 == 0);
             transform.position = current;
+            GameManager.Instance.Disturb(current, .38f);
             if (Time.deltaTime > .0001f) actualVelocity = (current - start) / Time.deltaTime;
         }
 
@@ -314,14 +324,23 @@ namespace Darkfall.Gameplay
                 {
                     lastFoot = foot;
                     var biome = (GameManager.Instance.Depth - 1) / 10 % 5;
-                    GameManager.Instance.Audio.PlayEffect(biome == 2 ? "StepWet" : biome == 1 ? "StepMetal" :
-                        foot == 0 ? "StepStoneA" : "StepStoneB", .26f);
+                    var step = biome switch
+                    {
+                        1 => "StepMetal",
+                        2 => "StepWet",
+                        3 => "StepBriar",
+                        4 => "StepGlass",
+                        _ => foot == 0 ? "StepStoneA" : "StepStoneB"
+                    };
+                    GameManager.Instance.Audio.PlayAt(step, transform.position, .25f);
+                    BattleFeedback.Footfall(transform.position, actualVelocity, biome, foot);
                 }
             }
             var motion = IsAttacking ? CharacterMotion.Attack : IsTakingHit ? CharacterMotion.Hit :
                 moving ? CharacterMotion.Walk : CharacterMotion.Idle;
+            idleTime = motion == CharacterMotion.Idle ? idleTime + Time.deltaTime : 0f;
             var animationTime = IsAttacking ? Mathf.Max(0, .24f * (1f - (attackAnimationUntil - Time.time) / attackDuration)) :
-                IsTakingHit ? Mathf.Max(0, Time.time - (hitAnimationUntil - .22f)) : moving ? walkTime : Time.time;
+                IsTakingHit ? Mathf.Max(0, Time.time - (hitAnimationUntil - .22f)) : moving ? walkTime : idleTime;
             var visualFacing = IsoWorld.ProjectDirection(motion == CharacterMotion.Walk ? actualVelocity : facingDirection).normalized;
             spriteFacingDirection = DirectionalSpriteAtlas.StabilizeFourWay(visualFacing, spriteFacingDirection);
             var directional = DirectionalSpriteAtlas.Get(directionalSheet, spriteFacingDirection, motion, animationTime, out var flipX);
@@ -362,11 +381,12 @@ namespace Darkfall.Gameplay
             if (hero.heroClass == HeroClass.Mage)
             {
                 var direction = ((Vector2)(target.transform.position - transform.position)).normalized;
-                Projectile.Spawn(transform.position, direction, Damage, hero.color, ApplyElementalEffects);
-                GameManager.Instance.Audio.PlayEffect("Fireball");
+                Projectile.Spawn(transform.position, direction, Damage, new Color(1f,.45f,.13f), ApplyElementalEffects);
+                GameManager.Instance.Audio.PlayAt("Brand", transform.position,.76f);
                 return;
             }
 
+            GameManager.Instance.Disturb(Vector2.Lerp(transform.position, target.transform.position, .65f), .82f);
             var critical = Random.value < CriticalChance;
             if (target.TakeDamage(Damage * (critical ? 2f : 1f)))
             {
@@ -410,6 +430,7 @@ namespace Darkfall.Gameplay
                         var step = destination + direction * 0.25f;
                         if (!dungeon.CanTraverse(destination, step, .22f)) break;
                         destination = step;
+                        GameManager.Instance.Disturb(destination,.62f);
                     }
                     transform.position = destination;
                     for (var i = 1; i < 4; i++)
@@ -427,16 +448,17 @@ namespace Darkfall.Gameplay
                     break;
                 case HeroClass.Warrior:
                     shieldUntil = Time.time + 4f;
-                    BattleFeedback.Burst(transform.position, new Color(.42f, .8f, 1f), 18, true);
+                    BattleFeedback.Burst(transform.position, new Color(1f, .64f, .32f), 18, true);
                     CombatVfx.SpawnImpact(transform.position, ProjectileVisualStyle.Arcane, new Color(1f, .58f, .18f), 1.35f);
                     CombatVfx.SpawnStatus(transform, StatusVisualStyle.Ward, 4f, 1.45f);
                     abilityReadyAt = Time.time + 8f;
                     GameManager.Instance.Audio.PlayEffect("Armor");
                     break;
                 default:
-                    CombatVfx.SpawnImpact(transform.position, ProjectileVisualStyle.Arcane, new Color(.72f, .18f, 1f), 2.7f);
+                    CombatVfx.SpawnImpact(transform.position, ProjectileVisualStyle.Arcane, new Color(1f, .46f, .085f), 1.94f);
                     CombatVfx.SpawnStatus(transform, StatusVisualStyle.ArcaneCharge, .65f, 1.35f);
-                    CombatVfx.SpawnPulse(transform.position, new Color(.62f, .28f, .95f, .67f), 4f, .36f);
+                    CombatVfx.SpawnPulse(transform.position, new Color(1f, .49f, .13f, .7f), 4f, .36f);
+                    GameManager.Instance.Disturb(transform.position, 4f);
                     var enemies = EnemyController.Snapshot();
                     for (var i = 0; i < enemies.Count; i++)
                         if (enemies[i] != null &&
@@ -445,10 +467,10 @@ namespace Darkfall.Gameplay
                         {
                             enemies[i].TakeDamage(40f);
                             CombatVfx.SpawnImpact(enemies[i].transform.position, ProjectileVisualStyle.Arcane,
-                                new Color(.8f, .2f, 1f), .68f);
+                                new Color(1f, .41f, .1f), .87f);
                         }
                     abilityReadyAt = Time.time + 12f;
-                    GameManager.Instance.Audio.PlayEffect("explosion");
+                    GameManager.Instance.Audio.PlayEffect("Rupture");
                     break;
             }
         }

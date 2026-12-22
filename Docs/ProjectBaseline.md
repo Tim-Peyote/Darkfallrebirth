@@ -1,6 +1,6 @@
 # Darkfall Depths — project baseline
 
-Baseline date: 2026-08-11.
+Updated 2026-12-22.
 
 This document records reproducible project facts before the staged roadmap work. It is not a
 feature wish list; planned work belongs in `DEVELOPMENT_ROADMAP.md`.
@@ -13,7 +13,7 @@ feature wish list; planned work belongs in `DEVELOPMENT_ROADMAP.md`.
 - Main and only enabled gameplay scene: `Assets/Scenes/Main.unity`.
 - Desktop reference resolution: 1920×1080, fullscreen window.
 - Main `CanvasScaler` reference resolution: 1920×1080.
-- Supported visual-QA matrix: 1280×720, 1920×1080, 1920×1200, 2560×1080 and 3440×1440.
+- Supported visual-QA matrix: 1600×900, 1920×1080, 1680×1050 and 2560×1080.
 - Target standalone builders currently exist for macOS and Windows 64-bit.
 
 ## Runtime ownership
@@ -39,8 +39,8 @@ feature wish list; planned work belongs in `DEVELOPMENT_ROADMAP.md`.
 - Three playable heroes.
 - Seventeen regular enemy definitions: twelve shared and five biome inhabitants.
 - Three bosses, cycled by boss floors.
-- Forty-six base item definitions, nine affixes and eight shop upgrades.
-- Forty-two backpack cells, nine equipment cells and three quick slots.
+- Forty-eight base item definitions, nine affixes and eight shop upgrades.
+- Forty-two backpack cells, ten equipment cells and three quick slots.
 - Five biome profiles, one chapter per ten depths; boss arena every tenth depth.
 - Separate biome tracks 1–5, universal boss track and three alternating tavern tracks.
 - One main scene; runtime UI and world are constructed from code.
@@ -96,14 +96,12 @@ The audit also projects all four screen-space movement directions into the logic
 and verifies that a free arrival room preserves the requested visual direction after collision
 resolution.
 
-## Known baseline risks
+## December verification
 
-- All regular biomes still share one base room-and-corridor layout algorithm.
-- Lighting has reported hard triangle, stripe and edge artefacts around occlusion boundaries.
-- Directional character animation has reported gait, frame-size and grounding inconsistencies.
-- Runtime UI requires a complete multi-resolution interaction and layout pass.
-- Procedural decor and colliders require broad seed validation, especially at doors and corridors.
-- A standalone player smoke test has not yet been recorded for the current workspace state.
+- The macOS 1.1.0 build runs on Apple M1. The isolated smoke test exercised 50 floors for each class and 135 vessel interactions. The build is signed ad hoc for local testing.
+- All five chapters have separate generation strategies. The 5,000-case seed suite passed. The UI audit rendered 12 views at four resolutions.
+- For release, run real-time balance and performance tests, verify any legacy content licensing, and finish storefront packaging. The legacy macOS bundle identifier remains in use for local profile compatibility. Arrange profile migration before adopting a distribution identifier.
+- Mono reports thread-finalization warnings during batch shutdown after the passing result. Check shutdown separately in a normal play session.
 
 ## Baseline completion rule
 

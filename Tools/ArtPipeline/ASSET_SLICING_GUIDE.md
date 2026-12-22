@@ -1,33 +1,23 @@
 # Darkfall asset slicing guide
 
-## Non-negotiable rules
+## Runtime contract
 
-- Runtime hero animation uses one PNG per frame. Generic enemies use the documented directional sheet layout.
-- Runtime inventory art uses one PNG per `baseId`. Source atlases are import material only.
-- Every exported cell must keep its full transparent gutter. Do not trim a frame independently: trimming changes the pivot and makes animation jitter.
-- If generated art touches a cell edge, apply the same inset to every frame in the whole character set. Current hero safe-area is `16 px`.
-- All frames in one animation set must have identical dimensions, pivot and pixels-per-unit.
-- Heroes use `right` as the canonical horizontal animation. Unity mirrors it for movement to the
-  left with `SpriteRenderer.flipX`; do not create an independently timed left set. A dedicated left
-  set is allowed only when handedness or asymmetric equipment changes gameplay and it has been
-  reviewed frame-for-frame against the right set.
-- Atlas coordinates are measured from the top-left corner. The slicer rejects rectangles outside the source image.
-- Unity imports runtime sprites with mipmaps disabled, bilinear filtering and clamp wrapping. A transparent gutter prevents adjacent-frame bleeding.
-- `DarkfallSpriteImportRules` enforces these settings automatically. Characters use point filtering; inventory art uses bilinear filtering. Both are uncompressed `256×256` textures with mipmaps disabled.
+- Hero, enemy and boss images are read as atlases. Maintain transparent gutters, preserve the native proportions, and register the stance independently of weapons and loose cloth.
+- Active hero sheets are `Resources/Sprites/Directional/hero-*.png`. Use four independent directions, including distinct left and right grips. See [the animation guide](../../Docs/CharacterAnimationGuide.md) for action columns and timing.
+- Run `python3 Tools/ArtPipeline/measure_frames.py` from the project root after changing an atlas. Check the resulting pivots and run the Unity validator.
+- Items use a single PNG per `baseId`. The item importer limits textures to 256 px and leaves mipmaps disabled. Character sheets use native dimensions up to 2048 px. Both use bilinear filtering.
+- Previous individual hero frames, UI idle cycles, the unused character painting and the first VFX set are retained in `Assets/Darkfall/ArtSources/ArchivedFrames`. Keep them outside `Resources` to avoid bundling them in the game.
 
 ## Current grids
 
 - Equipment: `1536×768`, `6×3`, cell `256×256`.
 - Potions: `1536×512`, `6×2`, cell `256×256`.
 - Scrolls: `1536×512`, `6×2`, cell `256×256`.
-- Heroes: final export is separate `256×256` files under
-  `Resources/Sprites/Characters/<hero>/<direction>/<state>.png`.
-- Directional enemies: `1774×887`, `8×4`. Rows are `down`, `left`, `right`, `up`.
-  Columns are `idle_1`, `idle_2`, `walk_1`, `walk_2`, `attack_1`, `attack_2`, `attack_3`, `hurt`.
-  Runtime treats `right` as the canonical horizontal row and mirrors it for left. Keep the legacy
-  left row only as an authoring reference; gameplay must not mix independently timed side rows.
-- Mimic: `Resources/Sprites/Directional/enemy-mimic-v1.png` follows the directional enemy grid.
-  Keep the complete transparent gutter around every silhouette; `DirectionalSpriteAtlas` slices it at runtime.
+- Heroes use an 8×4 action atlas and a 4×4 breathing atlas.
+- Large directional enemy sheets use 8×4. Pick the right-facing profile from the per-sheet convention table. The nine compact creatures and three bosses use 4×3.
+- `Art/Sorcery` uses four rows of four poses. The projectile core, fire impact, blood magic and ice each have a separate row.
+
+## Standalone item exports
 
 For a grid cell `(column, row)`, use `x = column * 256`, `y = row * 256`.
 
@@ -35,7 +25,7 @@ For a grid cell `(column, row)`, use `x = column * 256`, `y = row * 256`.
 swift Tools/ArtPipeline/SliceAtlas.swift source.png x y 256 256 output.png
 ```
 
-## Required validation
+## Individual cell validation
 
 1. Output dimensions are exactly `256×256`.
 2. Corners and cell borders are transparent.
@@ -51,15 +41,9 @@ swiftc Tools/ArtPipeline/ValidateSprite.swift -o /tmp/darkfall-validate-sprite
 /tmp/darkfall-validate-sprite path/to/frame.png path/to/next-frame.png
 ```
 
-The runtime hero set contains `idle_1..4`, `walk_1..4`, `attack_1..3`, and `hurt_1..2` for `down`, `up`,
-and canonical `right`. Side walking frames are authored in playback order: contact A, passing A,
-contact B, passing B. Frames 1 and 3 must visibly use opposite leading legs while keeping identical
-head size, torso length, overall volume and ground baseline.
-Runtime still consumes individual `256×256` frames.
+## Legacy sources
 
-Idle is a slow one-shot-style breathing loop played as `1, 2, 3, 4, 3, 2`. Feet and the sprite pivot
-must stay fixed; breathing is authored in shoulders, hands, cloth and equipment rather than by scaling
-the entire renderer.
+The following cleanup tools apply to older individual-frame and chroma sources. Keep transparent runtime atlases intact and edit their manifests when a slice needs adjustment.
 
 After extracting a generated grid, normalize every frame against the shipped directional `idle.png`.
 This preserves both apparent character height and the visible foot baseline instead of independently
@@ -69,7 +53,7 @@ enlarging every silhouette to fill its cell:
 swift Tools/ArtPipeline/NormalizeToReference.swift input.png direction/idle.png output.png
 ```
 
-Generated hero grids use a uniform `#ff00ff` matte. Convert it before slicing:
+For legacy grids with a uniform `#ff00ff` matte, convert the background before slicing.
 
 ```bash
 swift Tools/ArtPipeline/RemoveChroma.swift hero-grid-chroma.png hero-grid-alpha.png

@@ -18,7 +18,7 @@ namespace Darkfall.Editor
         private const string OutputDirectory = "work/visual-audit/ui";
         private const string ReportOutput = "work/visual-audit/ui/layout-report.json";
         private const string ActiveKey = "Darkfall.UIVisualAudit.Active";
-        private const int PageCount = 7;
+        private const int PageCount = 12;
         private static readonly AuditResolution[] Resolutions =
         {
             new AuditResolution("minimum", 1600, 900),
@@ -153,7 +153,8 @@ namespace Darkfall.Editor
         private static string PageName(int value) => value switch
         {
             0 => "main-menu", 1 => "hero-select", 2 => "hud", 3 => "inventory",
-            4 => "pause", 5 => "shop", _ => "developer"
+            4 => "pause", 5 => "shop", 6 => "developer", 7 => "map",
+            8 => "descent", 9 => "game-over", 10 => "records", _ => "settings"
         };
 
         private static void TransitionToPage(int targetPage)
@@ -162,7 +163,13 @@ namespace Darkfall.Editor
             var runtime = UnityEngine.Object.FindFirstObjectByType<RuntimeUI>();
             if (targetPage == 1) runtime?.SendMessage("ShowHeroSelect", SendMessageOptions.DontRequireReceiver);
             else if (targetPage == 2) manager?.StartRun();
-            else if (targetPage == 3) InventoryUI.Instance?.Toggle();
+            else if (targetPage == 3)
+            {
+                foreach (var item in new[] { "potion", "sword", "plate", "gloves", "scroll_fire_explosion",
+                    "grimoire", "orb", "boots", "shield", "amulet", "ring", "staff", "hood" })
+                    manager?.DeveloperAddItem(item);
+                InventoryUI.Instance?.Toggle();
+            }
             else if (targetPage == 4)
             {
                 InventoryUI.Instance?.Toggle();
@@ -179,6 +186,31 @@ namespace Darkfall.Editor
                 var consoles = UnityEngine.Object.FindObjectsByType<DeveloperConsoleUI>(
                     FindObjectsInactive.Include, FindObjectsSortMode.None);
                 if (consoles.Length > 0) consoles[0].SendMessage("Toggle", SendMessageOptions.DontRequireReceiver);
+            }
+            else if (targetPage == 7)
+            {
+                UnityEngine.Object.FindFirstObjectByType<DeveloperConsoleUI>()?.SendMessage("Close");
+                runtime?.ToggleMap();
+            }
+            else if (targetPage == 8)
+            {
+                runtime?.ToggleMap();
+                manager?.CompleteLevel();
+            }
+            else if (targetPage == 9)
+            {
+                runtime?.ShowGame();
+                runtime?.ShowGameOver();
+            }
+            else if (targetPage == 10)
+            {
+                manager?.ReturnToMenu();
+                runtime?.SendMessage("ShowRecords");
+            }
+            else if (targetPage == 11)
+            {
+                runtime?.ShowMenu();
+                runtime?.SendMessage("ShowSettings");
             }
             Debug.Log($"Darkfall UI audit: transitioned to {PageName(targetPage)}");
         }
@@ -203,6 +235,7 @@ namespace Darkfall.Editor
                 names.Add(label);
                 transforms.Add(button.transform);
             }
+            if (rects.Count == 0) throw new InvalidOperationException("No active controls on " + pageName);
             for (var i = 0; i < rects.Count; i++)
             for (var j = i + 1; j < rects.Count; j++)
             {
@@ -225,6 +258,11 @@ namespace Darkfall.Editor
                 "inventory" => "Inventory Overlay",
                 "pause" => "Pause",
                 "shop" => "Sanctuary Shop",
+                "map" => "Cartography",
+                "descent" => "Level Complete",
+                "game-over" => "Game Over",
+                "records" => "Records",
+                "settings" => "Settings",
                 _ => "Developer Console"
             };
             for (var current = element; current != null; current = current.parent)

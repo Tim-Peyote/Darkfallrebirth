@@ -21,9 +21,11 @@ namespace Darkfall.World
             spriteRenderer.color = Color.white;
             RefreshSortingOrder();
             DarkfallRenderMaterials.MakeEmissive(spriteRenderer);
-            frameDuration = Random.Range(.075f, .105f);
-            frame = Random.Range(0, 4);
-            nextFrame = Time.time + Random.Range(0f, frameDuration);
+            var offset = Mathf.Repeat(GetInstanceID() * .381966f, 1f);
+            frameDuration = Mathf.Lerp(.075f, .105f, offset);
+            frame = Mathf.FloorToInt(offset * 4f);
+            spriteRenderer.sprite = EnvironmentSpriteAtlas.Flame(frame);
+            nextFrame = Time.time + offset * frameDuration;
         }
 
         private void Update()

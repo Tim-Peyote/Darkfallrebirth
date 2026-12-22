@@ -58,6 +58,32 @@ namespace Darkfall.Gameplay
             GameManager.Instance.Audio.PlayAt("Impact", target, critical ? .87f : .43f);
         }
 
+        public static void Footfall(Vector2 point, Vector2 velocity, int chapter, int foot)
+        {
+            var fx = Get();
+            if (fx == null || fx.count > Capacity - 12) return;
+            var forward = IsoWorld.ProjectDirection(velocity).normalized;
+            var lateral = new Vector3(-forward.y,forward.x * .5f) * (foot == 0 ? -.084f : .084f);
+            var position = Project(point,.04f) + lateral;
+            var color = chapter switch
+            {
+                1 => new Color(1f,.43f,.12f,.72f),
+                2 => new Color(.52f,.77f,.81f,.82f),
+                3 => new Color(.65f,.67f,.33f,.58f),
+                4 => new Color(.73f,.62f,.85f,.48f),
+                _ => new Color(.71f,.64f,.55f,.39f)
+            };
+            fx.enabled = true;
+            var wet = chapter == 2;
+            for (var i = 0; i < (wet ? 6 : 3); i++)
+            {
+                var drift = -forward * (.08f + .47f * fx.Unit()) +
+                    new Vector2((fx.Unit() - .5f) * .88f, fx.Unit() * (wet ? 1.17f : .58f));
+                fx.sparks[fx.count++] = new Spark { start = position, velocity = drift, birth = Time.time,
+                    duration = .12f + fx.Unit() * .14f, width = .009f + fx.Unit() * .009f, color = color };
+            }
+        }
+
         public static void Burst(Vector2 point, Color tint, int quantity, bool rising = false)
         {
             var fx = Get();

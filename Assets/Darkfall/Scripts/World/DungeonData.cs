@@ -748,6 +748,8 @@ namespace Darkfall.World
             return foundFloor ? height : 0f;
         }
 
+        public int ExploredCellCount { get; private set; }
+
         public void BeginVisibilityUpdate()
         {
             Array.Clear(visible, 0, visible.Length);
@@ -756,6 +758,7 @@ namespace Darkfall.World
         public void Reveal(int x, int y)
         {
             if (x < 0 || y < 0 || x >= Width || y >= Height) return;
+            if (!explored[x, y]) ExploredCellCount++;
             explored[x, y] = true;
             visible[x, y] = true;
         }

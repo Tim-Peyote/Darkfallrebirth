@@ -36,6 +36,14 @@ After depth 50 the five visual chapters repeat while gameplay scaling continues.
 
 Each landmark grants one choice for the current floor. On touch devices the two choices appear as buttons. A rotating nine-floor encounter schedule selects shrines, ossuaries, elite arenas and a mimic lair. The tenth floor uses a separate arena with a locked exit.
 
+## Growth and environmental feedback
+
+Ordinary floors gain playable branches, crossings and side rooms. The endpoint is selected on the connected floor graph in the four later chapters. The 5,000-seed suite samples each depth 100 times. Run `python3 Tools/check_progression.py` after the audit to compare mean area and route lengths. Individual floors vary and guardian arenas have their own dimensions.
+
+The columns of `Art/ChapterDetails` and `Art/Breakables` follow chapter order. Their registration and wall projection live in `ChapterDressing`. Standards and reliefs hang on interior wall faces. Debris and vessels avoid reserved cells, stairs, doors and hazards. A vessel can crack and collapse once via interaction, footsteps, a dash, melee, a spell or a projectile. Vessels have no collision or rewards, so routes and the economy remain intact.
+
+Each chapter has a separate ambient loop, movement sound and break sound. The visual weather and audio variation use independent sequences to keep them out of combat rolls.
+
 ## Extension contract
 
 `DungeonLayoutStrategies.ForDepth` selects the logical layout and `DungeonVisualProfile.ForDepth` selects the art. Ashen Catacombs uses the branching crypt strategy. The other four route builders live in `ChapterLayouts`. Each plan goes through repair, set-piece placement, contouring, population and validation.

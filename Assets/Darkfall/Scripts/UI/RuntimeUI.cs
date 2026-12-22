@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using Darkfall.Core;
 using Darkfall.Gameplay;
+using Darkfall.World;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -23,10 +24,17 @@ namespace Darkfall.UI
         private GameObject pause;
         private GameObject settingsMenu;
         private GameObject shop;
-        private GameObject levelComplete;
+        private GameObject levelComplete, map;
+        private Text mapTitle, nextChapter, clearStats, pauseMute, settingsMute;
+        private MinimapUI minimap;
+        private Image abilityArt;
+        private readonly List<Slider> audioSliders = new List<Slider>(6);
+        public bool MapOpen => map != null && map.activeSelf;
         private GameObject records;
         private GameObject gameOver;
-        private Text heroInfo;
+        private Text heroInfo, titleStats;
+        private readonly Text[] recordFields = new Text[50];
+        private Text emptyRecords;
         private readonly Image[] heroCards = new Image[3];
         private Text stats;
         private Text toast;
@@ -183,10 +191,10 @@ namespace Darkfall.UI
             SetRect(mark.rectTransform, Vector2.one * .5f, Vector2.one * .5f, new Vector2(531, 177), new Vector2(18, 250));
             AddButton(rail.transform, "НОВАЯ ИГРА", new Vector2(18, 78), new Vector2(370, 68), ShowHeroSelect,
                 new Color(.9f, .55f, .18f));
-            AddButton(rail.transform, "НАСТРОЙКИ", new Vector2(18, -6), new Vector2(370, 60), () => settingsMenu.SetActive(true));
+            AddButton(rail.transform, "НАСТРОЙКИ", new Vector2(18, -6), new Vector2(370, 60), ShowSettings);
             AddButton(rail.transform, "РЕКОРДЫ", new Vector2(18, -80), new Vector2(370, 60), ShowRecords);
             AddButton(rail.transform, "ВЫХОД", new Vector2(18, -154), new Vector2(370, 60), QuitGame);
-            AddText(rail.transform, $"ЛУЧШАЯ ГЛУБИНА  {game.Save.bestDepth}     ·     ПОБЕЖДЕНО  {game.Save.totalKills}",
+            titleStats = AddText(rail.transform, "",
                 16, new Vector2(18, -346), new Vector2(510, 34), new Color(.71f, .65f, .54f), TextAnchor.MiddleCenter);
 
             heroSelectPage = Panel("Hero Select Page", safe.transform, new Color(.004f, .005f, .007f, .46f));
@@ -265,6 +273,11 @@ namespace Darkfall.UI
             abilityText = ability.GetComponentInChildren<Text>();
             abilityText.fontSize = Application.isMobilePlatform ? 18 : 16;
             abilityText.color = new Color(.89f, .82f, .69f);
+            abilityArt = Panel("Class insignia", ability.transform, Color.white).GetComponent<Image>();
+            abilityArt.raycastTarget = false;
+            abilityArt.preserveAspect = true;
+            SetRect(abilityArt.rectTransform, Vector2.one * .5f, Vector2.one * .5f,
+                Vector2.one * (Application.isMobilePlatform ? 55 : 44), new Vector2(0,10));
             abilityCooldownFill = Panel("Cooldown Shade", ability.transform, new Color(.008f, .009f, .011f, .82f)).GetComponent<Image>();
             abilityCooldownFill.type = Image.Type.Filled;
             abilityCooldownFill.fillMethod = Image.FillMethod.Radial360;
@@ -274,6 +287,8 @@ namespace Darkfall.UI
             SetRect(abilityCooldownFill.rectTransform, new Vector2(.5f, .5f), new Vector2(.5f, .5f),
                 Application.isMobilePlatform ? new Vector2(76, 76) : new Vector2(58, 58), Vector2.zero);
             abilityText.transform.SetAsLastSibling();
+            SetRect(abilityText.rectTransform, Vector2.one * .5f, Vector2.one * .5f,
+                new Vector2(74,22), new Vector2(0,Application.isMobilePlatform ? -26 : -19));
 
             var pauseButton = AddButton(hud.transform, "II", Vector2.zero, new Vector2(58, 58), game.TogglePause);
             DarkFantasyHudSkin.Apply(pauseButton.GetComponent<Image>(), DarkFantasyHudSkin.PauseButton);
@@ -370,7 +385,43 @@ namespace Darkfall.UI
             var minimapObject = new GameObject("Minimap", typeof(RectTransform), typeof(RawImage));
             minimapObject.transform.SetParent(minimapFrame.transform, false);
             SetRect(minimapObject.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(166, 166), Vector2.zero);
-            minimapObject.AddComponent<MinimapUI>().Initialize(game, minimapObject.GetComponent<RawImage>());
+            minimapObject.AddComponent<Button>().onClick.AddListener(ToggleMap);
+            if (!Application.isMobilePlatform)
+                AddText(minimapFrame.transform, "M", 13, new Vector2(72,-70), new Vector2(22,22),
+                    DarkFantasySkin.Gold, TextAnchor.MiddleCenter).raycastTarget = false;
+            map = Panel("Cartography", canvas.transform, new Color(.006f,.005f,.004f,.85f));
+            var chart = Panel("Chart", map.transform, Color.white);
+            DarkFantasySkin.Apply(chart.GetComponent<Image>(), DarkFantasySkin.Panel);
+            SetRect(chart.GetComponent<RectTransform>(), Vector2.one * .5f, Vector2.one * .5f,
+                new Vector2(850,942), Vector2.zero);
+            mapTitle = AddText(chart.transform, "", 27, new Vector2(0,416), new Vector2(800,56),
+                DarkFantasySkin.Gold, TextAnchor.MiddleCenter);
+            AddDivider(chart.transform,382,702);
+            var sheet = new GameObject("Survey",typeof(RectTransform),typeof(RawImage)).GetComponent<RawImage>();
+            sheet.transform.SetParent(chart.transform,false);
+            SetRect(sheet.rectTransform, Vector2.one * .5f, Vector2.one * .5f,
+                new Vector2(690,690),new Vector2(0,20));
+            AddText(chart.transform, "<color=#FFDB7A>ВЫ</color>      <color=#EB5650>ВРАГ</color>      " +
+                "<color=#5CCFC5>СВЯТЫНЯ</color>      <color=#F57E23>ВЫХОД</color>", 19,
+                new Vector2(0,-351), new Vector2(750,38), Color.white, TextAnchor.MiddleCenter);
+            AddButton(chart.transform, Application.isMobilePlatform ? "ЗАКРЫТЬ" : "ЗАКРЫТЬ   [M]",
+                new Vector2(0,-410),new Vector2(360,58),ToggleMap);
+            minimap = minimapObject.AddComponent<MinimapUI>();
+            minimap.Initialize(game, minimapObject.GetComponent<RawImage>(),sheet);
+            map.SetActive(false);
+        }
+
+        public void ToggleMap()
+        {
+            if (game.Player == null || game.IsBlockingModal || (!MapOpen && game.IsPaused)) return;
+            var opening = !MapOpen;
+            if (opening)
+            {
+                mapTitle.text = $"{DungeonVisualProfile.ForDepth(game.Depth).DisplayName}   ·   ГЛУБИНА {game.Depth}";
+                minimap.RefreshMap();
+            }
+            map.SetActive(opening);
+            game.PauseForModal(opening);
         }
 
         private void BuildPause()
@@ -385,14 +436,16 @@ namespace Darkfall.UI
             AddAudioSetting(card.transform, "ОБЩАЯ ГРОМКОСТЬ", 92, game.Save.masterVolume, value => game.Save.masterVolume = value);
             AddAudioSetting(card.transform, "МУЗЫКА", 2, game.Save.musicVolume, value => game.Save.musicVolume = value);
             AddAudioSetting(card.transform, "ЭФФЕКТЫ", -88, game.Save.sfxVolume, value => game.Save.sfxVolume = value);
-            AddButton(card.transform, game.Save.audioEnabled ? "ОТКЛЮЧИТЬ ЗВУК" : "ВКЛЮЧИТЬ ЗВУК",
+            pauseMute = AddButton(card.transform, MuteLabel,
                 new Vector2(0, -190), new Vector2(430, 60), () =>
                 {
                     game.Save.audioEnabled = !game.Save.audioEnabled;
                     ApplyAudioSettings();
-                });
+                }).GetComponentInChildren<Text>();
             AddButton(card.transform, "В ГЛАВНОЕ МЕНЮ", new Vector2(0, -270), new Vector2(430, 60), game.ReturnToMenu, new Color(0.35f, 0.12f, 0.15f));
         }
+
+        private void ShowSettings() => settingsMenu.SetActive(true);
 
         private void BuildSettings()
         {
@@ -405,11 +458,11 @@ namespace Darkfall.UI
             AddAudioSetting(card.transform, "ОБЩАЯ ГРОМКОСТЬ", 125, game.Save.masterVolume, value => game.Save.masterVolume = value);
             AddAudioSetting(card.transform, "МУЗЫКА", 35, game.Save.musicVolume, value => game.Save.musicVolume = value);
             AddAudioSetting(card.transform, "ЭФФЕКТЫ", -55, game.Save.sfxVolume, value => game.Save.sfxVolume = value);
-            AddButton(card.transform, "ЗВУК ВКЛ / ВЫКЛ", new Vector2(0, -170), new Vector2(440, 65), () =>
+            settingsMute = AddButton(card.transform, MuteLabel, new Vector2(0, -170), new Vector2(440, 65), () =>
             {
                 game.Save.audioEnabled = !game.Save.audioEnabled;
                 ApplyAudioSettings();
-            });
+            }).GetComponentInChildren<Text>();
             AddButton(card.transform, "НАЗАД", new Vector2(0, -260), new Vector2(440, 65), () => settingsMenu.SetActive(false));
             settingsMenu.SetActive(false);
         }
@@ -418,11 +471,18 @@ namespace Darkfall.UI
         {
             AddText(parent, label, 19, new Vector2(0, y + 38), new Vector2(420, 35), new Color(0.78f, 0.72f, 0.62f), TextAnchor.MiddleCenter);
             var slider = AddSlider(parent, new Vector2(0, y), value);
+            audioSliders.Add(slider);
             slider.onValueChanged.AddListener(current => { setter(current); ApplyAudioSettings(); });
         }
 
+        private string MuteLabel => game.Save.audioEnabled ? "ОТКЛЮЧИТЬ ЗВУК" : "ВКЛЮЧИТЬ ЗВУК";
+
         private void ApplyAudioSettings()
         {
+            settingsMute.text = pauseMute.text = MuteLabel;
+            for (int i = 0; i < audioSliders.Count; i++)
+                audioSliders[i].SetValueWithoutNotify(i % 3 == 0 ? game.Save.masterVolume :
+                    i % 3 == 1 ? game.Save.musicVolume : game.Save.sfxVolume);
             game.Audio.ApplySettings(game.Save);
             SaveService.Save(game.Save);
         }
@@ -534,14 +594,21 @@ namespace Darkfall.UI
 
         private void BuildLevelComplete()
         {
-            levelComplete = Panel("Level Complete", canvas.transform, new Color(.005f, .015f, .025f, .9f));
-            var card = Panel("Level Complete Card", levelComplete.transform, new Color(.025f, .05f, .075f, .99f));
-            DarkFantasySkin.Apply(card.GetComponent<Image>(), DarkFantasySkin.Panel, new Color(.45f, .85f, 1f));
-            SetRect(card.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(720, 460), Vector2.zero);
-            AddText(card.transform, "ГЛУБИНА ПРОЙДЕНА", 42, new Vector2(0, 130), new Vector2(620, 80), new Color(.6f, .9f, 1f), TextAnchor.MiddleCenter);
-            AddText(card.transform, "Путь вниз открыт. Здоровье не восстанавливается автоматически.", 21,
-                new Vector2(0, 35), new Vector2(610, 80), Color.white, TextAnchor.MiddleCenter);
-            AddButton(card.transform, "СПУСТИТЬСЯ ГЛУБЖЕ", new Vector2(0, -100), new Vector2(500, 72), game.NextLevel, new Color(.1f, .4f, .55f));
+            levelComplete = Panel("Level Complete", canvas.transform, new Color(.014f,.01f,.009f,.78f));
+            var card = Panel("Level Complete Card", levelComplete.transform, Color.white);
+            DarkFantasySkin.Apply(card.GetComponent<Image>(), DarkFantasySkin.Panel);
+            SetRect(card.GetComponent<RectTransform>(), Vector2.one * .5f, Vector2.one * .5f,
+                new Vector2(818,530), Vector2.zero);
+            AddText(card.transform, "ГЛУБИНА ПРОЙДЕНА", 43, new Vector2(0,178), new Vector2(726,76),
+                DarkFantasySkin.Gold, TextAnchor.MiddleCenter);
+            AddDivider(card.transform,126,656);
+            clearStats = AddText(card.transform, "", 20, new Vector2(0,77), new Vector2(714,58),
+                DarkFantasySkin.Text, TextAnchor.MiddleCenter);
+            nextChapter = AddText(card.transform, "", 25, new Vector2(0,-9), new Vector2(742,60),
+                new Color(.94f,.78f,.52f), TextAnchor.MiddleCenter);
+            AddText(card.transform, "При спуске здоровье сохраняется.", 19, new Vector2(0,-78),
+                new Vector2(690,42), DarkFantasySkin.MutedText, TextAnchor.MiddleCenter);
+            AddButton(card.transform, "СПУСТИТЬСЯ ГЛУБЖЕ", new Vector2(0,-170), new Vector2(500,72), game.NextLevel);
             levelComplete.SetActive(false);
         }
 
@@ -554,27 +621,41 @@ namespace Darkfall.UI
             AddText(card.transform, "ЛЕТОПИСЬ ПОГРУЖЕНИЙ", 39, new Vector2(0, 310), new Vector2(720, 66),
                 new Color(1f, .78f, .35f), TextAnchor.MiddleCenter);
             AddDivider(card.transform, 270, 680);
-            var list = AddText(card.transform, "", 19, new Vector2(0, 0), new Vector2(690, 500), new Color(.84f, .82f, .78f), TextAnchor.UpperLeft);
-            list.gameObject.name = "Records List";
+            var columns = new[] { "№", "ГЕРОЙ", "ГЛУБИНА", "УБИЙСТВА", "ВРЕМЯ" };
+            var centers = new[] { -327, -194, -24, 126, 276 };
+            for (int c = 0; c < columns.Length; c++)
+            {
+                var cellSize = new Vector2(c == 0 ? 46 : 141, 35);
+                AddText(card.transform, columns[c], 16, new Vector2(centers[c],233), cellSize,
+                    DarkFantasySkin.Gold, TextAnchor.MiddleCenter);
+                for (int row = 0; row < 10; row++)
+                    recordFields[row * 5 + c] = AddText(card.transform, "", 19,
+                        new Vector2(centers[c],182 - row * 46),cellSize, row == 0 ?
+                        new Color(1f,.88f,.63f) : DarkFantasySkin.Text,TextAnchor.MiddleCenter);
+            }
+            emptyRecords = AddText(card.transform, "Пока нет завершённых забегов.", 22,
+                Vector2.zero, new Vector2(674,78), DarkFantasySkin.MutedText,TextAnchor.MiddleCenter);
             AddButton(card.transform, "НАЗАД", new Vector2(0, -315), new Vector2(360, 58), () => records.SetActive(false));
             records.SetActive(false);
         }
 
         private void ShowRecords()
         {
-            var list = records.transform.Find("Records Card/Records List")?.GetComponent<Text>();
-            if (list != null)
+            emptyRecords.gameObject.SetActive(game.Save.topRecords.Count == 0);
+            foreach (var field in recordFields) field.text = string.Empty;
+            for (int i = 0; i < Mathf.Min(10,game.Save.topRecords.Count); i++)
             {
-                var value = " #    ГЕРОЙ       ГЛУБИНА    УБИЙСТВА    ВРЕМЯ\n\n";
-                for (var i = 0; i < game.Save.topRecords.Count; i++)
+                var record = game.Save.topRecords[i];
+                var hero = record.hero switch
                 {
-                    var record = game.Save.topRecords[i];
-                    var minutes = Mathf.FloorToInt(record.seconds / 60);
-                    var seconds = Mathf.FloorToInt(record.seconds % 60);
-                    value += $"{i + 1,2}.   {record.hero,-10}   {record.depth,4}         {record.kills,5}       {minutes:00}:{seconds:00}\n";
-                }
-                if (game.Save.topRecords.Count == 0) value += "Пока нет завершённых забегов.";
-                list.text = value;
+                    "Warrior" => "Воин", "Rogue" => "Разбойник", "Mage" => "Маг", _ => record.hero
+                };
+                var seconds = Mathf.FloorToInt(record.seconds);
+                recordFields[i * 5].text = (i+1).ToString();
+                recordFields[i * 5+1].text = hero;
+                recordFields[i * 5+2].text = record.depth.ToString();
+                recordFields[i * 5+3].text = record.kills.ToString();
+                recordFields[i * 5+4].text = $"{seconds / 60:00}:{seconds % 60:00}";
             }
             records.SetActive(true);
         }
@@ -584,18 +665,12 @@ namespace Darkfall.UI
             shopGold.text = $"ЗОЛОТО   {game.Gold:0}";
             if (game.Player != null)
             {
-                shopHero.sprite = DirectionalSpriteAtlas.HeroPortrait(game.Player.Hero.heroClass);
                 if (!shopAnimatorInitialized || shopAnimatedClass != game.Player.Hero.heroClass)
                 {
                     shopAnimatedClass = game.Player.Hero.heroClass;
                     shopAnimatorInitialized = true;
                     shopHeroAnimator.Initialize(shopAnimatedClass, .35f);
                 }
-                // Preview art has different occupied silhouette heights inside the same 256px
-                // canvas. Compensate through the RectTransform so every traveller owns the same
-                // visual weight in the merchant scene without stretching individual frames.
-                shopHero.rectTransform.sizeDelta = shopAnimatedClass == HeroClass.Rogue ? new Vector2(500, 560) :
-                    shopAnimatedClass == HeroClass.Warrior ? new Vector2(370, 480) : new Vector2(360, 470);
                 shopHeroStats.text = $"{game.Player.Hero.displayName.ToUpperInvariant()}\n\n" +
                                      $"ЗДОРОВЬЕ   {game.Player.Health:0} / {game.Player.MaxHealth:0}\n" +
                                      $"УРОН       {game.Player.Damage:0.#}\n" +
@@ -690,9 +765,11 @@ namespace Darkfall.UI
 
             AddText(card.transform, definition.displayName.ToUpperInvariant(), 28, new Vector2(0, -157), new Vector2(320, 42),
                 new Color(.92f, .84f, .7f), TextAnchor.MiddleCenter);
-            AddText(card.transform, definition.description, 16, new Vector2(0, -215), new Vector2(310, 72),
+            var skill = heroClass == HeroClass.Mage ? "Маг  ·  Огненный взрыв" :
+                heroClass == HeroClass.Warrior ? "Воин  ·  Защита на 4 секунды" : "Разбойник  ·  Рывок из тени";
+            AddText(card.transform, skill, 18, new Vector2(0, -210), new Vector2(322, 58),
                 new Color(.72f, .7f, .66f), TextAnchor.MiddleCenter);
-            AddText(card.transform, $"HP  {definition.maxHealth:0}     УРОН  {definition.damage:0}     ЗАЩИТА  {definition.defense:0}",
+            AddText(card.transform, $"ОЗ  {definition.maxHealth:0}     УРОН  {definition.damage:0}     ЗАЩИТА  {definition.defense:0}",
                 15, new Vector2(0, -263), new Vector2(320, 32), new Color(.79f, .65f, .42f), TextAnchor.MiddleCenter);
             AddButton(card.transform, "ВЫБРАТЬ", new Vector2(0, -310), new Vector2(300, 54), () => Select(heroClass));
         }
@@ -746,6 +823,8 @@ namespace Darkfall.UI
         public void ShowMenu()
         {
             menu.SetActive(true);
+            titleStats.text = $"ЛУЧШАЯ ГЛУБИНА  {game.Save.bestDepth}     ·     ПОБЕЖДЕНО  {game.Save.totalKills}";
+            map.SetActive(false);
             ShowTitlePage();
             hud.SetActive(false);
             pause.SetActive(false);
@@ -765,6 +844,7 @@ namespace Darkfall.UI
             shop.SetActive(false);
             levelComplete.SetActive(false);
             hud.SetActive(true);
+            map.SetActive(false);
             Refresh();
         }
 
@@ -792,6 +872,9 @@ namespace Darkfall.UI
             hud.SetActive(false);
             pause.SetActive(false);
             shop.SetActive(false);
+            clearStats.text = $"ЗДОРОВЬЕ  {game.Player.Health:0} / {game.Player.MaxHealth:0}     ·     " +
+                $"ПОБЕЖДЕНО ЗА ЗАБЕГ  {game.SessionKills}     ·     ЗОЛОТО  {game.Gold}";
+            nextChapter.text = $"{DungeonVisualProfile.ForDepth(game.Depth + 1).DisplayName}   ·   ГЛУБИНА {game.Depth + 1}";
             levelComplete.SetActive(true);
             GameInput.Reset();
         }
@@ -801,7 +884,8 @@ namespace Darkfall.UI
             hud.SetActive(false);
             pause.SetActive(false);
             gameOver.SetActive(true);
-            gameOverStats.text = $"Достигнутая глубина: {game.Depth}\nПобеждено врагов: {game.SessionKills}\nСобрано золота: {game.Gold}";
+            gameOverStats.text = $"Глубина {game.Depth}   ·   Побеждено врагов {game.SessionKills}\n" +
+                $"Золото в кошеле  {game.Gold}";
             GameInput.Reset();
         }
 
@@ -817,13 +901,17 @@ namespace Darkfall.UI
             healthFill.fillAmount = fraction;
             healthText.text = $"{game.Player.Health:0} / {game.Player.MaxHealth:0}" +
                 (game.Player.Barrier > 0 ? $"    <color=#B9E6EE>ЩИТ {game.Player.Barrier:0}</color>" : "");
+            abilityArt.sprite = ItemSpriteAtlas.Get(game.Player.Hero.heroClass == HeroClass.Warrior ? "shield" :
+                game.Player.Hero.heroClass == HeroClass.Rogue ? "dagger" : "scroll_fire_explosion");
             var abilityRemaining = game.Player.AbilityCooldownRemaining;
             var abilityReady = abilityRemaining <= .05f;
             if (abilityText != null)
             {
                 abilityText.text = abilityReady
-                    ? $"<color=#F2C36B><b>{AbilityName(game.Player.Hero.heroClass)}</b></color>\nQ"
-                    : $"<color=#B8B1A5>{AbilityName(game.Player.Hero.heroClass)}</color>\n<b>{abilityRemaining:0.0}</b>";
+                    ? (Application.isMobilePlatform ? "" : "Q  ") + AbilityName(game.Player.Hero.heroClass)
+                    : $"<b>{abilityRemaining:0.0}</b>";
+                abilityText.fontSize = abilityReady && !Application.isMobilePlatform ? 13 : 17;
+                abilityArt.color = abilityReady ? Color.white : new Color(.64f,.58f,.52f);
                 abilityText.color = abilityReady ? new Color(1f, .86f, .58f) : new Color(.76f, .74f, .7f);
             }
             if (abilityCooldownFill != null)
@@ -888,7 +976,7 @@ namespace Darkfall.UI
             else
                 interactionHint.text = chestDistance <= 1.35f
                     ? (EnemyController.FindNearest(game.Player.transform.position, 150f / 32f) == null ? "[E] ОТКРЫТЬ СУНДУК" : "СУНДУК НЕДОСТУПЕН В БОЮ")
-                    : "";
+                    : game.VesselInReach ? "[E] РАЗБИТЬ СОСУД" : "";
             var hasHint = !string.IsNullOrEmpty(interactionHint.text);
             if (touchPrimary != null && hasHint)
             {

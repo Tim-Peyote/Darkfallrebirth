@@ -7,6 +7,7 @@ using Darkfall.Gameplay;
 using Darkfall.World;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
+using UnityEditor.Build;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
@@ -27,8 +28,13 @@ namespace Darkfall.Editor
                                            Mathf.Rad2Deg - 26.565052f) < .001f,
                 "Isometric art contract: projected ground-edge angle changed without updating art");
             failures += Require(File.Exists(MainScene), "Main scene is missing");
+            var edgeShader = Resources.Load<Shader>("Shaders/SpiritEdge");
+            failures += Require(edgeShader != null && edgeShader.isSupported && !ShaderUtil.ShaderHasError(edgeShader),
+                "Actor edge shader is missing or failed to compile");
             failures += Require(Resources.Load<Texture2D>("Art/Wordmark") != null, "Missing title wordmark");
             failures += Require(Resources.Load<Texture2D>("Art/ChapterPortraits") != null, "Missing hero portraits");
+            foreach (var art in new[] { "ChapterDetails", "Breakables", "Sorcery" })
+                failures += Require(Resources.Load<Texture2D>("Art/" + art) != null, "Missing art: " + art);
             failures += Require(Resources.Load<Texture2D>("Art/Main") != null, "Main menu art is missing");
             failures += Require(Resources.Load<Texture2D>("Art/shop-sanctuary") != null, "Unique shop sanctuary art is missing");
             failures += Require(Resources.Load<AudioClip>("Audio/Main") != null, "Main music is missing");
@@ -45,7 +51,10 @@ namespace Darkfall.Editor
                          "Heroes_die", "explosion", "Dash", "Armor", "health_potion", "item_pickup",
                          "Inventory_open", "Inventory_close", "BowRelease", "Coffer", "Coin", "Focus",
                          "Impact", "Latch", "MimicSnap", "Press", "Rite", "Seal", "Spit", "StepMetal",
-                         "StepStoneA", "StepStoneB", "StepWet", "StoneGate", "Threat", "Ward"
+                         "StepStoneA", "StepStoneB", "StepWet", "StoneGate", "Threat", "Ward",
+                         "Clay", "Censer", "Husk", "Porcelain", "Shards", "StepGlass", "StepBriar",
+                         "KillingBlow", "Rupture", "Brand", "Ambience1", "Ambience2", "Ambience3",
+                         "Ambience4", "Ambience5"
                      })
                 failures += Require(Resources.Load<AudioClip>($"Audio/Fx/{effect}") != null,
                     $"Gameplay audio effect is missing: {effect}");
@@ -1041,7 +1050,18 @@ namespace Darkfall.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(MainScene, true) };
             PlayerSettings.companyName = "Darkfall Studio";
             PlayerSettings.productName = "Darkfall Depths";
-            PlayerSettings.bundleVersion = "1.0.0";
+            PlayerSettings.bundleVersion = "1.1.0";
+            var icon = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Darkfall/ArtSources/DarkfallIcon.png");
+            if (icon == null || icon.width != icon.height || icon.width < 1024)
+                throw new InvalidOperationException("Standalone icon must be square and at least 1024 px.");
+            foreach (var target in new[] { NamedBuildTarget.Unknown, NamedBuildTarget.Standalone })
+            {
+                var sizes = PlayerSettings.GetIconSizes(target, IconKind.Any);
+                if (sizes.Length == 0) continue;
+                var icons = new Texture2D[sizes.Length];
+                Array.Fill(icons,icon);
+                PlayerSettings.SetIcons(target,icons,IconKind.Any);
+            }
             PlayerSettings.defaultScreenWidth = 1920;
             PlayerSettings.defaultScreenHeight = 1080;
             PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow;
@@ -1119,36 +1139,33 @@ namespace Darkfall.Editor
             var failures = 0;
             failures += Require(DirectionalSpriteAtlas.HasCompleteHeroLayout(hero),
                 $"Hero frame grounding metadata is incomplete: {hero}");
-            var directions = new[] { "down", "up", "right" };
-            var frames = new[]
+            var tex = Resources.Load<Texture2D>("Sprites/Directional/hero-" + hero);
+            var metrics = FrameMetrics.Get("hero-" + hero);
+            failures += Require(tex != null && metrics != null &&
+                tex.width == metrics.width && tex.height == metrics.height, "Unexpected hero atlas dimensions: " + hero);
+            foreach (var direction in new[] { Vector2.down, Vector2.up, Vector2.left, Vector2.right })
             {
-                "idle_1", "idle_2", "idle_3", "idle_4", "walk_1", "walk_2", "walk_3", "walk_4",
-                "attack_1", "attack_2", "attack_3", "hurt_1", "hurt_2"
-            };
-            foreach (var direction in directions)
-            foreach (var frame in frames)
-            {
-                var path = $"Sprites/Characters/{hero}/{direction}/{frame}";
-                var texture = Resources.Load<Texture2D>(path);
-                failures += Require(texture != null,
-                    $"Hero frame is missing: {hero}/{direction}/{frame}");
-                failures += Require(texture != null && texture.width == 256 && texture.height == 256,
-                    $"Hero frame canvas must remain 256x256: {hero}/{direction}/{frame}");
-            }
-            // Left-facing heroes use their authored asymmetric weapon/armour frames. The imported
-            // source currently provides a neutral idle plus complete walk, attack and hurt actions.
-            var leftFrames = new[]
-            {
-                "idle", "walk_1", "walk_2", "walk_3", "walk_4",
-                "attack_1", "attack_2", "attack_3", "hurt_1", "hurt_2"
-            };
-            foreach (var frame in leftFrames)
-            {
-                var path = $"Sprites/Characters/{hero}/left/{frame}";
-                var texture = Resources.Load<Texture2D>(path);
-                failures += Require(texture != null, $"Hero frame is missing: {hero}/left/{frame}");
-                failures += Require(texture != null && texture.width == 256 && texture.height == 256,
-                    $"Hero frame canvas must remain 256x256: {hero}/left/{frame}");
+                var poses = new HashSet<Sprite>();
+                var sheet = hero + "-v2";
+                var rest = Resources.Load<Texture2D>("Sprites/Directional/hero-" + hero + "-idle");
+                for (var phase = 0; phase < 10; phase++)
+                    poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Idle, .39f + phase * .25f));
+                failures += Require(poses.Count == 4 && !poses.Contains(null) && rest != null,
+                    "Missing breathing poses for " + hero);
+                foreach (var pose in poses)
+                    failures += Require(pose != null && pose.texture == rest && pose.pivot.y < pose.rect.height * .25f,
+                        "Invalid idle pose for " + hero);
+                poses.Clear();
+                poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Idle, 0));
+                for (var i = 0; i < 4; i++)
+                    poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Walk, i / 8f));
+                poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Attack, 0));
+                poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Attack, .1f));
+                poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Hit, .1f));
+                failures += Require(poses.Count == 8 && !poses.Contains(null), hero + " lost a distinct pose");
+                foreach (var pose in poses)
+                    failures += Require(pose != null && pose.texture == tex && pose.pivot.y >= 0 &&
+                        pose.pivot.y < pose.rect.height * .25f && pose.pixelsPerUnit > 100, hero + " invalid grounding");
             }
             return failures;
         }

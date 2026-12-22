@@ -87,29 +87,94 @@ def creature(f):
     return {"id": f.stem, "width": w, "height": h, "frames": frames}
 
 
-def hero(path):
+def champion(path):
+    """The column gutters move with the weapons. Register torso and feet independently."""
+    a = alpha(path)
+    h, w = a.shape
+    if (w, h) != (1610, 977):
+        raise ValueError(f"{path.name}: update reviewed grip and baseline locations")
+    # Left/right profiles keep their original handedness. A raised weapon often extends
+    # to the next band. Measure body size on the ready pose, excluding that weapon.
+    bands, bases, heights, pivots = {
+        "hero-mage": (
+            [0, 240, 469, 705, 977],
+            [237, 466, 702, 958],
+            [224, 207, 208, 222],
+            [
+                [137, 331, 525, 721, 916, 1107, 1291, 1498],
+                [112, 307, 501, 699, 895, 1076, 1270, 1486],
+                [123, 321, 520, 711, 914, 1103, 1320, 1510],
+                [120, 312, 511, 705, 901, 1080, 1278, 1492],
+            ],
+        ),
+        "hero-warrior": (
+            [0, 239, 477, 711, 977],
+            [237, 471, 706, 950],
+            [214, 215, 211, 217],
+            [
+                [115, 310, 505, 702, 902, 1095, 1295, 1498],
+                [104, 301, 501, 698, 902, 1099, 1291, 1505],
+                [122, 317, 517, 720, 918, 1100, 1325, 1515],
+                [112, 313, 509, 707, 901, 1096, 1290, 1497],
+            ],
+        ),
+        "hero-rogue": (
+            [0, 241, 475, 705, 977],
+            [236, 468, 697, 948],
+            [229, 220, 213, 230],
+            [
+                [121, 318, 515, 713, 916, 1102, 1299, 1502],
+                [113, 309, 507, 705, 915, 1092, 1299, 1503],
+                [119, 326, 523, 717, 922, 1110, 1319, 1518],
+                [120, 314, 512, 714, 914, 1102, 1297, 1501],
+            ],
+        ),
+    }[path.stem]
     frames = []
-    for motion, count in [("idle", 4), ("walk", 4), ("attack", 3), ("hurt", 2)]:
-        for i in range(1, count + 1):
-            f = path / f"{motion}_{i}.png"
-            if motion == "idle" and path.name == "left":
-                f = path / "idle.png"
-            a = alpha(f)
-            h, _w = a.shape
-            cx, cy, mh = upright(a) * 256 / h
-            frames.append([round(cx), round(256 - cy), round(mh)])
-    measures = np.array(frames)
-    height = int(np.median(measures[:8, 2]))
-    for i, frame in enumerate(frames):
-        frame[2] = height
-        if i >= 8:
-            frame[0] = round(frame[0] * 0.87 + frames[0][0] * 0.13)
-    return {
-        "id": path.parent.name + "/" + path.name,
-        "width": 256,
-        "height": 256,
-        "frames": [x for f in frames for x in f],
-    }
+    for row, (top, bottom) in enumerate(itertools.pairwise(bands)):
+        xs = split(a[top:bottom].sum(axis=0), 8, 0.21)
+        for col, (x0, x1) in enumerate(itertools.pairwise(xs)):
+            if not a[top:bottom, x0:x1].any():
+                raise ValueError(f"{path.name}: missing {row}, {col}")
+            frames.extend(
+                [
+                    x0,
+                    h - bottom,
+                    x1 - x0,
+                    bottom - top,
+                    pivots[row][col] - x0,
+                    bottom - bases[row],
+                    heights[row],
+                ]
+            )
+    return {"id": path.stem, "width": w, "height": h, "frames": frames}
+
+
+def idle(path):
+    # The tips of the cape move in the wind. Align the stance by the two soles.
+    mask = alpha(path)
+    h, w = mask.shape
+    frames = []
+    for y0, y1 in itertools.pairwise(split(mask.sum(axis=1), 4)):
+        band = mask[y0:y1]
+        xs = split(band.sum(axis=0), 4)
+        height = round(
+            np.median(
+                [
+                    upright(band[:, left:right])[2]
+                    for left, right in itertools.pairwise(xs)
+                ]
+            )
+        )
+        for left, right in itertools.pairwise(xs):
+            cell = band[:, left:right]
+            sole = int(np.where(cell)[0].max())
+            feet = np.where(cell[sole - 14 : sole + 1])[1]
+            cx = round((float(np.min(feet)) + float(np.max(feet))) * 0.5)
+            frames.extend(
+                [left, h - y1, right - left, y1 - y0, cx, y1 - y0 - sole, height]
+            )
+    return {"id": path.stem, "width": w, "height": h, "frames": frames}
 
 
 if __name__ == "__main__":
@@ -119,9 +184,12 @@ if __name__ == "__main__":
         if f.stem.startswith(("enemy-", "creature-"))
     ]
     data.extend(
-        hero(base / "Sprites/Characters" / h / d)
+        champion(base / "Sprites/Directional" / f"hero-{h}.png")
         for h in ["mage", "warrior", "rogue"]
-        for d in ["up", "down", "right", "left"]
+    )
+    data.extend(
+        idle(base / "Sprites/Directional" / f"hero-{h}-idle.png")
+        for h in ["mage", "warrior", "rogue"]
     )
     (base / "Data/frame-metrics.json").write_text(
         '{"sheets":[\n'

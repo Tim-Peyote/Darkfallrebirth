@@ -26,20 +26,15 @@ namespace Darkfall.Core
             return Sheets.TryGetValue(key, out var value) ? value : null;
         }
 
-        public Sprite HeroFrame(Texture2D texture, int index, float heightUnits)
-        {
-            var i = index * 3;
-            var pivot = new Vector2(frames[i] / (float)width, frames[i + 1] / (float)height);
-            return Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), pivot,
-                frames[i + 2] * texture.height / (heightUnits * height), 0, SpriteMeshType.FullRect);
-        }
-
         public Sprite[] Slice(Texture2D texture)
         {
             var scaleX = texture.width / (float)width;
             var scaleY = texture.height / (float)height;
             var target = id switch
             {
+                "hero-warrior" or "hero-warrior-idle" => 1.37f,
+                "hero-mage" or "hero-mage-idle" => 1.32f,
+                "hero-rogue" or "hero-rogue-idle" => 1.23f,
                 "creature-golem" or "creature-guardian" or "creature-demon" => 1.4f,
                 "creature-stunner" or "creature-orc" or "enemy-ritual-guardian-v1" => 1.26f,
                 "enemy-mimic-v1" => .81f,

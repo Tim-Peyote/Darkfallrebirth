@@ -9,6 +9,7 @@ namespace Darkfall.World
         private DungeonData dungeon;
         private PlayerController player;
         private float nextUpdate;
+        private int lastExploredCount = -1;
         private Mesh stateMesh;
         private Color32[] stateColors;
         private readonly List<Vector2Int> stateCells = new List<Vector2Int>();
@@ -41,6 +42,10 @@ namespace Darkfall.World
                 var cell = new Vector2Int(x, y);
                 if (IsInsideVision(origin, cell) && HasLineOfSight(origin, cell)) dungeon.Reveal(x, y);
             }
+            // The dark veil only changes when new cells are discovered. Combat sight still
+            // refreshes every tick so opening a door, even at rest, immediately exposes targets.
+            if (lastExploredCount == dungeon.ExploredCellCount) return;
+            lastExploredCount = dungeon.ExploredCellCount;
             RefreshStateOverlay();
         }
 
@@ -71,9 +76,30 @@ namespace Darkfall.World
                 triangles.Add(index); triangles.Add(index + 1); triangles.Add(index + 2);
                 triangles.Add(index); triangles.Add(index + 2); triangles.Add(index + 3);
                 stateCells.Add(new Vector2Int(x, y));
+                // The raised cap and the lower diamond leave the vertical face uncovered.
+                // Mask its whole projected drop, including the bevel on the stair curbs.
+                if (dungeon.ElevationLevel(x,y) == 0) continue;
+                for (int edge = 1; edge <= 2; edge++)
+                {
+                    int dx = edge == 1 ? 1 : 0, dy = 1 - dx;
+                    float drop = dungeon.FloorHeight(x,y) - dungeon.FloorHeight(x + dx,y + dy);
+                    if (drop <= 0f) continue;
+                    var a = vertices[index + edge];
+                    var b = vertices[index + edge + 1];
+                    var face = vertices.Count;
+                    vertices.Add(a + Vector3.up * .06f);
+                    vertices.Add(b + Vector3.up * .06f);
+                    vertices.Add(b - Vector3.up * (drop + .06f));
+                    vertices.Add(a - Vector3.up * (drop + .06f));
+                    for (int k = 0; k < 4; k++) uvs.Add(Vector2.one * .5f);
+                    triangles.Add(face); triangles.Add(face + 1); triangles.Add(face + 2);
+                    triangles.Add(face); triangles.Add(face + 2); triangles.Add(face + 3);
+                    stateCells.Add(new Vector2Int(x,y));
+                }
             }
             stateColors = new Color32[vertices.Count];
             stateMesh = new Mesh { name = "Fog Of War Cell States", hideFlags = HideFlags.DontSave };
+            if (vertices.Count > ushort.MaxValue) stateMesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             stateMesh.SetVertices(vertices);
             stateMesh.SetTriangles(triangles, 0);
             stateMesh.SetUVs(0, uvs);

@@ -508,8 +508,7 @@ namespace Darkfall.Gameplay
             Active.Remove(this);
             BattleFeedback.Burst(transform.position, boss ? new Color(1f, .42f, .12f) :
                 new Color(.64f, .14f, .07f), boss ? 46 : 14, true);
-            CombatVfx.SpawnAfterimage(transform.position, spriteRenderer.sprite,
-                new Color(.49f, .25f, .2f, .66f), facingDirection, spriteRenderer.flipX, visualScale);
+            CombatVfx.BurnAway(transform.position, spriteRenderer, visualScale, boss);
             GameManager.Instance.EnemyDefeated(transform.position, boss, reward);
             Destroy(gameObject);
             return true;
@@ -661,6 +660,7 @@ namespace Darkfall.Gameplay
                     var chargeOrigin = (Vector2)transform.position;
                     var destination = telegraphedPoint;
                     transform.position = destination;
+                    GameManager.Instance.Disturb(destination, 1.5f);
                     CombatVfx.SpawnAfterimage(chargeOrigin, spriteRenderer.sprite,
                         new Color(.75f, .12f, .08f, .7f), facingDirection, spriteRenderer.flipX, visualScale);
                     CombatVfx.SpawnPulse(destination, new Color(.85f, .16f, .08f), 1.5f, .3f);
@@ -689,7 +689,9 @@ namespace Darkfall.Gameplay
                     break;
                 case "stomp":
                     CombatVfx.SpawnPulse(transform.position, new Color(.8f, .42f, .12f), 100f / 32f, .55f);
-                    if (toPlayer.magnitude <= 100f / 32f) player.TakeDamage(45);
+                    GameManager.Instance.Disturb(transform.position, 100f / 32f);
+                    if (toPlayer.magnitude <= 100f / 32f &&
+                        dungeon.HasLineOfSight(transform.position, player.transform.position)) player.TakeDamage(45);
                     break;
                 case "teleport":
                     var teleportOrigin = (Vector2)transform.position;

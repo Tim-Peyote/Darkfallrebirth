@@ -6,10 +6,13 @@ namespace Darkfall.Editor
 {
     public sealed class DarkfallSpriteImportRules : AssetPostprocessor
     {
-        private const string Characters = "Assets/Darkfall/Resources/Sprites/Characters/";
         private const string Items = "Assets/Darkfall/Resources/Sprites/Items/Individual/";
 
         private bool NewAtlas =>
+            assetPath.StartsWith("Assets/Darkfall/Resources/Sprites/Directional/hero-", System.StringComparison.Ordinal) ||
+            assetPath == "Assets/Darkfall/Resources/Art/Sorcery.png" ||
+            assetPath == "Assets/Darkfall/Resources/Art/ChapterDetails.png" ||
+            assetPath == "Assets/Darkfall/Resources/Art/Breakables.png" ||
             assetPath.StartsWith("Assets/Darkfall/Resources/Sprites/Directional/boss-", System.StringComparison.Ordinal) ||
             assetPath.StartsWith("Assets/Darkfall/Resources/Sprites/Directional/creature-", System.StringComparison.Ordinal);
 
@@ -26,12 +29,12 @@ namespace Darkfall.Editor
 
         private void OnPreprocessTexture()
         {
-            var isCharacter = assetPath.StartsWith(Characters, System.StringComparison.Ordinal);
+            var launcher = assetPath == "Assets/Darkfall/ArtSources/DarkfallIcon.png";
             var isItem = assetPath.StartsWith(Items, System.StringComparison.Ordinal);
             var menuArt = assetPath == "Assets/Darkfall/Resources/Art/Main.png" ||
                           assetPath == "Assets/Darkfall/Resources/Art/Wordmark.png" ||
                           assetPath == "Assets/Darkfall/Resources/Art/ChapterPortraits.png";
-            if (!isCharacter && !isItem && !NewAtlas && !menuArt) return;
+            if (!launcher && !isItem && !NewAtlas && !menuArt) return;
 
             var importer = (TextureImporter)assetImporter;
             importer.textureType = TextureImporterType.Default;
@@ -41,7 +44,7 @@ namespace Darkfall.Editor
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.filterMode = FilterMode.Bilinear;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
-            importer.maxTextureSize = NewAtlas || menuArt ? 2048 : 256;
+            importer.maxTextureSize = launcher ? 1024 : NewAtlas || menuArt ? 2048 : 256;
             importer.npotScale = TextureImporterNPOTScale.None;
         }
     }
