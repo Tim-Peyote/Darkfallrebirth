@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      floor-campfire-01_0: -6299966428656070132
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

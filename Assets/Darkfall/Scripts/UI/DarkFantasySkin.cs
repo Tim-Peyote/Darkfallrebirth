@@ -6,7 +6,7 @@ namespace Darkfall.UI
 {
     /// <summary>
     /// Runtime, resolution-independent Darkfall UI primitives. Every element is a
-    /// rounded 9-slice surface, so panels never stretch their corners or inherit
+    /// chamfered 9-slice surface, so panels never stretch their corners or inherit
     /// neighbouring pixels from a raster atlas.
     /// </summary>
     public static class DarkFantasySkin
@@ -23,16 +23,18 @@ namespace Darkfall.UI
 
         public static Sprite Panel => Get("panel", new Color(.048f, .045f, .039f, .985f),
             new Color(.018f, .020f, .022f, .985f), new Color(.37f, .29f, .16f, .82f), 14f, 1.5f);
-        public static Sprite Tooltip => Get("surface", new Color(.040f, .045f, .048f, .97f),
-            new Color(.018f, .021f, .024f, .97f), new Color(.23f, .24f, .23f, .72f), 12f, 1.25f);
+        public static Sprite Tooltip => Get("surface", new Color(.067f, .071f, .074f, .97f),
+            new Color(.018f, .021f, .024f, .97f), new Color(.37f, .312f, .229f, .82f), 12f, 1.25f);
+        public static Sprite Primary => Get("primary", new Color(.36f, .137f, .055f),
+            new Color(.105f, .035f, .018f), new Color(.86f, .60f, .30f), 11f, 1.65f);
         public static Sprite Button => Get("button", new Color(.095f, .087f, .072f, .99f),
             new Color(.039f, .040f, .039f, .99f), new Color(.46f, .34f, .17f, .88f), 10f, 1.35f);
         public static Sprite Slot => Get("slot", new Color(.054f, .061f, .066f, .99f),
-            new Color(.022f, .026f, .030f, .99f), new Color(.24f, .27f, .28f, .92f), 8f, 1.2f);
+            new Color(.022f, .026f, .030f, .99f), new Color(.31f, .265f, .202f, .86f), 8f, 1.2f);
         public static Sprite HealthBar => Get("bar-track", new Color(.044f, .043f, .039f, 1f),
             new Color(.016f, .017f, .018f, 1f), new Color(.29f, .25f, .20f, .9f), 11f, 1.2f);
-        public static Sprite HealthFill => Get("health-fill", new Color(.86f, .26f, .12f, 1f),
-            new Color(.38f, .025f, .025f, 1f), new Color(.95f, .48f, .22f, .9f), 10f, .9f);
+        public static Sprite HealthFill => Get("health-fill", new Color(.67f, .155f, .095f, 1f),
+            new Color(.23f, .018f, .025f, 1f), new Color(.95f, .48f, .22f, .9f), 10f, .9f);
         public static Sprite GoldFill => Get("gold-fill", new Color(.95f, .67f, .22f, 1f),
             new Color(.48f, .25f, .06f, 1f), new Color(1f, .78f, .34f, .9f), 8f, .8f);
 
@@ -73,9 +75,8 @@ namespace Darkfall.UI
             for (var x = 0; x < size; x++)
             {
                 var p = new Vector2(x + .5f - size * .5f, y + .5f - size * .5f);
-                var q = new Vector2(Mathf.Abs(p.x), Mathf.Abs(p.y)) - half + Vector2.one * radius;
-                var outside = new Vector2(Mathf.Max(q.x, 0), Mathf.Max(q.y, 0)).magnitude;
-                var distance = outside + Mathf.Min(Mathf.Max(q.x, q.y), 0) - radius;
+                var edge = half - new Vector2(Mathf.Abs(p.x), Mathf.Abs(p.y));
+                var distance = Mathf.Max(-Mathf.Min(edge.x, edge.y), (radius * .63f - edge.x - edge.y) * .707107f);
                 var alpha = Mathf.Clamp01(.75f - distance);
                 if (alpha <= 0) { pixels[y * size + x] = Color.clear; continue; }
 
@@ -84,7 +85,11 @@ namespace Darkfall.UI
                 // A restrained inner highlight gives depth without bevelled raster ornament.
                 if (y > size * .72f) fill = Color.Lerp(fill, Color.white, .025f * ((y - size * .72f) / (size * .28f)));
                 var borderMask = Mathf.Clamp01((distance + borderWidth + .5f) / Mathf.Max(.75f, borderWidth));
-                var color = Color.Lerp(fill, border, borderMask);
+                var bevel = Mathf.Clamp01(1f - Mathf.Abs(distance + borderWidth + 2.4f));
+                var color = Color.Lerp(fill, border, Mathf.Max(borderMask, bevel * .27f));
+                var stud = Mathf.Abs(edge.x - radius * .62f) + Mathf.Abs(edge.y - radius * .62f);
+                if (radius >= 10f && stud < 2.7f)
+                    color = Color.Lerp(color, new Color(.83f, .65f, .39f), Mathf.Clamp01((2.7f - stud) * .44f));
                 color.a *= alpha;
                 pixels[y * size + x] = color;
             }

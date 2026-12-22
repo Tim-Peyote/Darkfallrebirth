@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      wall-sconce-01_0: -1503191327680916027
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

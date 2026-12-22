@@ -67,6 +67,7 @@
   "enemies": [
     {
       "type": "Skeleton",
+      "sheet": "enemy-melee-v2",
       "hp": 30,
       "damage": 18,
       "speed": 60,
@@ -77,6 +78,7 @@
     },
     {
       "type": "Skeleton Archer",
+      "sheet": "enemy-ranged-v2",
       "hp": 25,
       "damage": 15,
       "speed": 55,
@@ -89,6 +91,7 @@
     },
     {
       "type": "Dark Mage",
+      "sheet": "enemy-caster-v2",
       "hp": 25,
       "damage": 12,
       "speed": 45,
@@ -100,6 +103,7 @@
     },
     {
       "type": "Frost Mage",
+      "sheet": "creature-frost",
       "hp": 30,
       "damage": 10,
       "speed": 40,
@@ -114,6 +118,7 @@
     },
     {
       "type": "Poison Spitter",
+      "sheet": "creature-spitter",
       "hp": 35,
       "damage": 8,
       "speed": 50,
@@ -129,6 +134,7 @@
     },
     {
       "type": "Stun Warrior",
+      "sheet": "creature-stunner",
       "hp": 45,
       "damage": 20,
       "speed": 55,
@@ -142,6 +148,7 @@
     },
     {
       "type": "Orc Warrior",
+      "sheet": "creature-orc",
       "hp": 45,
       "damage": 22,
       "speed": 50,
@@ -152,6 +159,7 @@
     },
     {
       "type": "Shadow Assassin",
+      "sheet": "creature-assassin",
       "hp": 35,
       "damage": 25,
       "speed": 80,
@@ -163,6 +171,7 @@
     },
     {
       "type": "Demon Lord",
+      "sheet": "creature-demon",
       "hp": 80,
       "damage": 35,
       "speed": 40,
@@ -175,6 +184,7 @@
     },
     {
       "type": "Ancient Guardian",
+      "sheet": "creature-guardian",
       "hp": 120,
       "damage": 30,
       "speed": 35,
@@ -186,6 +196,7 @@
     },
     {
       "type": "Void Wraith",
+      "sheet": "creature-wraith",
       "hp": 50,
       "damage": 28,
       "speed": 70,
@@ -200,6 +211,7 @@
     },
     {
       "type": "Crystal Golem",
+      "sheet": "creature-golem",
       "hp": 90,
       "damage": 32,
       "speed": 30,
@@ -288,6 +300,7 @@
   "bosses": [
     {
       "type": "Skeleton King",
+      "sheet": "boss-king",
       "hp": 500,
       "damage": 40,
       "speed": 35,
@@ -306,6 +319,7 @@
     },
     {
       "type": "Dragon",
+      "sheet": "boss-dragon",
       "hp": 800,
       "damage": 55,
       "speed": 30,
@@ -325,6 +339,7 @@
     },
     {
       "type": "Lich",
+      "sheet": "boss-lich",
       "hp": 600,
       "damage": 45,
       "speed": 40,

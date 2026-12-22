@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      ritual-guardian-attack-hit-chromakey-v1_0: 8942653640975723394
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

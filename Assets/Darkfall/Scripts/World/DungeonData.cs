@@ -326,8 +326,11 @@ namespace Darkfall.World
 
     public sealed class DungeonData
     {
-        // Matches the authored stair's upper landing (with the runtime 1.03 module scale). The
-        // former .56 value aligned the raised floor with the middle steps instead of the landing.
+        // A two-cell apron must leave space to turn at its outer cell centre with a
+        // .30 radius actor. Neither the ramp nor the rail may extend past 1.20.
+        public const float StairLength = 1.16f;
+        public const float StairBorder = .18f;
+        private readonly List<DungeonArchitectureFeature> stairs = new List<DungeonArchitectureFeature>();
         public const float ElevationStepHeight = .9f;
         private readonly bool[,] floor;
         private readonly bool[,] explored;
@@ -351,6 +354,11 @@ namespace Darkfall.World
         private readonly bool[] completedStages = new bool[Enum.GetValues(typeof(DungeonGenerationStage)).Length];
         public int Width { get; }
         public int Height { get; }
+        public int FloorCellCount { get; private set; }
+        public bool MapSurveyed { get; private set; }
+        public bool ChannelsSafe { get; private set; }
+        public void SurveyMap() => MapSurveyed = true;
+        public void NeutralizeChannels() => ChannelsSafe = true;
         public IReadOnlyList<DungeonRoom> Rooms { get; }
         public IReadOnlyList<DungeonLightSource> LightSources => lightSources;
         public IReadOnlyList<DungeonArchitectureFeature> Architecture => architecture;
@@ -391,7 +399,11 @@ namespace Darkfall.World
         {
             for (var x = 0; x < Width; x++)
             for (var y = 0; y < Height; y++)
-                if (floor[x, y]) semantics[x, y] = DungeonCellSemantic.Floor | DungeonCellSemantic.Corridor;
+                if (floor[x, y])
+                {
+                    FloorCellCount++;
+                    semantics[x, y] = DungeonCellSemantic.Floor | DungeonCellSemantic.Corridor;
+                }
 
             for (var roomIndex = 0; roomIndex < rooms.Count; roomIndex++)
             {
@@ -560,7 +572,7 @@ namespace Darkfall.World
         {
             var x = Mathf.FloorToInt(position.x);
             var y = Mathf.FloorToInt(position.y);
-            if (!IsFloor(x, y) || obstacles[x, y]) return false;
+            if (!IsFloor(x, y) || obstacles[x, y] || HasSemantic(x, y, DungeonCellSemantic.Stair)) return false;
 
             // A blocking prop belongs in open room volume, never in a one/two-cell throat.
             var openNeighbours = 0;
@@ -578,9 +590,17 @@ namespace Darkfall.World
 
         private bool AllRoomCentersReachable()
         {
+            var reached = ReachableFromStart();
+            foreach (var room in Rooms)
+                if (!reached[room.Center.x, room.Center.y]) return false;
+            return true;
+        }
+
+        public bool[,] ReachableFromStart(Rect? closedGate = null)
+        {
             var start = StartCell;
-            if (!IsWalkable(start.x, start.y)) return false;
             var reached = new bool[Width, Height];
+            if (!IsWalkable(start.x, start.y)) return reached;
             var queue = new Queue<Vector2Int>();
             var directions = new[] { Vector2Int.left, Vector2Int.right, Vector2Int.up, Vector2Int.down };
             reached[start.x, start.y] = true;
@@ -592,14 +612,14 @@ namespace Darkfall.World
                 {
                     var next = cell + direction;
                     if (next.x < 0 || next.y < 0 || next.x >= Width || next.y >= Height ||
-                        reached[next.x, next.y] || !IsWalkable(next.x, next.y)) continue;
+                        reached[next.x, next.y] || !CanStepBetweenCells(cell, next)) continue;
+                    if (closedGate.HasValue && TouchesObstacle(
+                        (CellCenter(cell) + CellCenter(next)) * .5f, .22f, closedGate.Value)) continue;
                     reached[next.x, next.y] = true;
                     queue.Enqueue(next);
                 }
             }
-            foreach (var room in Rooms)
-                if (!reached[room.Center.x, room.Center.y]) return false;
-            return true;
+            return reached;
         }
 
         public void AddLightSource(Vector2 position, Color color, float radius, float flicker = .1f)
@@ -630,6 +650,7 @@ namespace Darkfall.World
 
         public bool TryGetHazardAt(Vector2 point, out DungeonHazardCell hazard)
         {
+            if (ChannelsSafe) { hazard = default; return false; }
             var cell = new Vector2Int(Mathf.FloorToInt(point.x), Mathf.FloorToInt(point.y));
             for (var i = 0; i < hazards.Count; i++)
                 if (hazards[i].Cell == cell)
@@ -652,27 +673,21 @@ namespace Darkfall.World
 
         internal void AddStairTraversal(DungeonArchitectureFeature feature)
         {
-            // Only the central ramp is walkable; the authored stone cheeks remain solid.
-            const float laneWidth = .82f;
-            // The cheeks run along the complete 1.44-cell flight, not just across the lip. The
-            // old .52 obstacle ended halfway down the artwork and let actors walk through the
-            // stone sides, especially when entering a below-ground stair from its upper landing.
-            const float crossingDepth = 1.44f;
-            var totalWidth = Mathf.Max(1.5f, feature.Width);
-            var sideWidth = Mathf.Max(.18f, (totalWidth - laneWidth) * .5f);
-            if (feature.Vertical)
+            stairs.Add(feature);
+            var n = feature.Vertical ? Vector2.right : Vector2.up;
+            var t = feature.Vertical ? Vector2.up : Vector2.right;
+            var half = feature.Width * .5f;
+            for (var side = -1; side <= 1; side += 2)
             {
-                AddArchitectureObstacle(new Rect(feature.Position.x - crossingDepth * .5f,
-                    feature.Position.y - totalWidth * .5f, crossingDepth, sideWidth));
-                AddArchitectureObstacle(new Rect(feature.Position.x - crossingDepth * .5f,
-                    feature.Position.y + totalWidth * .5f - sideWidth, crossingDepth, sideWidth));
+                var min = feature.Position - n * .08f + t * (side < 0 ? -half : half - StairBorder);
+                AddArchitectureObstacle(new Rect(min, n * (StairLength + .08f) + t * StairBorder));
             }
-            else
+            // Reserve both landings and the flight before hazards, spawns and decoration.
+            for (var step = -1; step <= 1; step++)
+            for (var lane = 0; lane < feature.Width; lane++)
             {
-                AddArchitectureObstacle(new Rect(feature.Position.x - totalWidth * .5f,
-                    feature.Position.y - crossingDepth * .5f, sideWidth, crossingDepth));
-                AddArchitectureObstacle(new Rect(feature.Position.x + totalWidth * .5f - sideWidth,
-                    feature.Position.y - crossingDepth * .5f, sideWidth, crossingDepth));
+                var cell = Vector2Int.FloorToInt(feature.Position + n * (step + .5f) + t * (lane + .5f - half));
+                MarkSemantic(cell, DungeonCellSemantic.Stair | DungeonCellSemantic.NoDecor);
             }
         }
 
@@ -694,68 +709,21 @@ namespace Darkfall.World
 
         public int ElevationLevel(int x, int y) => IsFloor(x, y) ? elevation[x, y] : 0;
 
+        public float FloorHeight(int x, int y) => ElevationLevel(x, y) * ElevationStepHeight;
+
         public float SurfaceHeight(Vector2 point)
         {
-            foreach (var feature in architecture)
+            foreach (var stair in stairs)
             {
-                if (feature.Kind != DungeonArchitectureKind.ElevationStairs) continue;
-                var normalCoordinate = feature.Vertical ? point.x : point.y;
-                var thresholdCoordinate = feature.Vertical ? feature.Position.x : feature.Position.y;
-                var tangentDistance = feature.Vertical
-                    ? Mathf.Abs(point.y - feature.Position.y)
-                    : Mathf.Abs(point.x - feature.Position.x);
-                const float rampHalfDepth = .72f;
-                if (tangentDistance > .43f || Mathf.Abs(normalCoordinate - thresholdCoordinate) > rampHalfDepth)
-                    continue;
-
-                // Sample both landings on the stair centreline. Sampling the actor's tangent cell
-                // made the detected pair of levels change near a stair edge, so the sprite and
-                // camera snapped vertically while the actor was still on the same flight.
-                var tangentCell = Mathf.FloorToInt(feature.Vertical ? feature.Position.y : feature.Position.x);
-                var negative = feature.Vertical
-                    ? ElevationLevel(Mathf.FloorToInt(feature.Position.x - .25f), tangentCell)
-                    : ElevationLevel(tangentCell, Mathf.FloorToInt(feature.Position.y - .25f));
-                var positive = feature.Vertical
-                    ? ElevationLevel(Mathf.FloorToInt(feature.Position.x + .25f), tangentCell)
-                    : ElevationLevel(tangentCell, Mathf.FloorToInt(feature.Position.y + .25f));
-                // The feature position is the raised platform lip, not the middle of the ramp.
-                // Interpolating symmetrically around it made an actor remain half-submerged after
-                // their feet had already reached the upper floor. Keep the slope wholly on the
-                // lower side and arrive at full platform height exactly at the threshold.
-                if (negative < positive)
-                {
-                    var t = Mathf.InverseLerp(thresholdCoordinate - rampHalfDepth,
-                        thresholdCoordinate, normalCoordinate);
-                    t = t * t * (3f - 2f * t);
-                    return Mathf.Lerp(negative, positive, t) * ElevationStepHeight;
-                }
-                if (positive < negative)
-                {
-                    var t = Mathf.InverseLerp(thresholdCoordinate,
-                        thresholdCoordinate + rampHalfDepth, normalCoordinate);
-                    t = t * t * (3f - 2f * t);
-                    return Mathf.Lerp(negative, positive, t) * ElevationStepHeight;
-                }
-                return negative * ElevationStepHeight;
+                var delta = point - stair.Position;
+                var along = stair.Vertical ? delta.x : delta.y;
+                var across = stair.Vertical ? delta.y : delta.x;
+                if (along < 0 || along >= StairLength || Mathf.Abs(across) > stair.Width * .5f) continue;
+                var upper = stair.Position - (stair.Vertical ? Vector2.right : Vector2.up) * .5f;
+                return FloorHeight(Mathf.FloorToInt(upper.x), Mathf.FloorToInt(upper.y)) -
+                       along / StairLength * ElevationStepHeight;
             }
-
-            return ElevationLevel(Mathf.FloorToInt(point.x), Mathf.FloorToInt(point.y)) * ElevationStepHeight;
-        }
-
-        public bool IsOnElevationStair(Vector2 point)
-        {
-            foreach (var feature in architecture)
-            {
-                if (feature.Kind != DungeonArchitectureKind.ElevationStairs) continue;
-                var normalDistance = feature.Vertical
-                    ? Mathf.Abs(point.x - feature.Position.x)
-                    : Mathf.Abs(point.y - feature.Position.y);
-                var tangentDistance = feature.Vertical
-                    ? Mathf.Abs(point.y - feature.Position.y)
-                    : Mathf.Abs(point.x - feature.Position.x);
-                if (normalDistance <= .76f && tangentDistance <= .43f) return true;
-            }
-            return false;
+            return FloorHeight(Mathf.FloorToInt(point.x), Mathf.FloorToInt(point.y));
         }
 
         public float BoundaryHeight(Vector2 point)
@@ -803,22 +771,37 @@ namespace Darkfall.World
                 && IsWalkable(Mathf.FloorToInt(point.x + radius), Mathf.FloorToInt(point.y + radius));
         }
 
-        public bool CanTraverse(Vector2 from, Vector2 to, float radius = .3f)
+        // Cardinal neighbours only. Ignore doors here: generators and decoration must test
+        // the route with open doors, including the actual crossing between the two cells.
+        public bool CanStepBetweenCells(Vector2Int cell, Vector2Int next)
         {
-            if (!CanOccupy(to, radius)) return false;
+            if (!IsWalkable(next.x, next.y)) return false;
+            var from = CellCenter(cell);
+            var to = CellCenter(next);
+            if (TouchesObstacle(to, .22f, architectureObstacles) ||
+                TouchesObstacle((from + to) * .5f, .22f, architectureObstacles)) return false;
+            return CanCrossElevation(from, to, .22f);
+        }
+
+        public bool CanTraverse(Vector2 from, Vector2 to, float radius = .3f) =>
+            CanOccupy(to, radius) && CanCrossElevation(from, to, radius);
+
+        private bool CanCrossElevation(Vector2 from, Vector2 to, float radius)
+        {
             var fromLevel = ElevationLevel(Mathf.FloorToInt(from.x), Mathf.FloorToInt(from.y));
             var toLevel = ElevationLevel(Mathf.FloorToInt(to.x), Mathf.FloorToInt(to.y));
             if (fromLevel == toLevel) return true;
-            foreach (var feature in architecture)
+            foreach (var stair in stairs)
             {
-                if (feature.Kind != DungeonArchitectureKind.ElevationStairs) continue;
-                var tangentDistance = feature.Vertical
-                    ? Mathf.Abs(to.y - feature.Position.y)
-                    : Mathf.Abs(to.x - feature.Position.x);
-                var normalDistance = feature.Vertical
-                    ? Mathf.Abs(to.x - feature.Position.x)
-                    : Mathf.Abs(to.y - feature.Position.y);
-                if (tangentDistance <= .43f - radius * .25f && normalDistance <= .78f) return true;
+                var a = from - stair.Position;
+                var b = to - stair.Position;
+                var start = stair.Vertical ? a.x : a.y;
+                var end = stair.Vertical ? b.x : b.y;
+                if ((start < 0) == (end < 0) || Mathf.Max(start, end) > StairLength + radius ||
+                    Mathf.Min(start, end) < -1f) continue;
+                var crossing = Vector2.Lerp(a, b, -start / (end - start));
+                if (Mathf.Abs(stair.Vertical ? crossing.y : crossing.x) <=
+                    stair.Width * .5f - StairBorder - radius) return true;
             }
             return false;
         }
@@ -836,10 +819,10 @@ namespace Darkfall.World
             for (var i = 1; i < steps; i++)
             {
                 var sample = Vector2.Lerp(from, to, i / (float)steps);
-                if (!CanOccupy(sample, .05f) || !CanTraverse(previous, sample, .05f)) return false;
+                if (!CanTraverse(previous, sample, .05f)) return false;
                 previous = sample;
             }
-            return true;
+            return CanTraverse(previous, to, .05f);
         }
 
         public bool SharesCombatElevation(Vector2 first, Vector2 second, float tolerance = .30f) =>

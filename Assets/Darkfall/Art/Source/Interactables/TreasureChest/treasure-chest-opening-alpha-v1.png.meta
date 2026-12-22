@@ -235,7 +235,11 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      treasure-chest-opening-alpha-v1_0: -6747807723810194923
+      treasure-chest-opening-alpha-v1_1: 1935388229011403777
+      treasure-chest-opening-alpha-v1_2: -1194936888741666783
+      treasure-chest-opening-alpha-v1_3: -201958730088188858
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

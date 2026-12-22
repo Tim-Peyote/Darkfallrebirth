@@ -59,7 +59,7 @@ namespace Darkfall.Gameplay
 
         public void Empower()
         {
-            if (empowered) return;
+            if (empowered || GameManager.Instance?.GuardianAlive == true) return;
             empowered = true;
             CombatVfx.SpawnPulse(transform.position, new Color(1f, .26f, .045f), 2.4f, .55f);
         }
@@ -72,18 +72,17 @@ namespace Darkfall.Gameplay
 
         public static bool InteractNearest(PlayerController target)
         {
-            // Clearing the floor empowers the exit visually and improves the reward state, but
-            // descending early is an intentional strategic choice. The empowered gate added by
-            // the architecture refactor contradicted the UI prompt and broke previously working
-            // exits whenever enemies remained.
-            if (Active == null || target == null ||
-                Vector2.Distance(Active.transform.position, target.transform.position) > 1.45f)
-                return false;
-            return Active.Enter();
+            return DistanceToNearest(target) <= 1.45f && Active.Enter();
         }
 
-        public static float DistanceToNearest(PlayerController target) =>
-            Active == null || target == null ? float.MaxValue : Vector2.Distance(Active.transform.position, target.transform.position);
+        public static float DistanceToNearest(PlayerController target)
+        {
+            if (Active == null || target == null || target != Active.player || Active.entered)
+                return float.MaxValue;
+            var distance = Vector2.Distance(Active.transform.position, target.transform.position);
+            return distance <= 1.45f && GameManager.Instance.Dungeon.HasLineOfSight(
+                target.transform.position, Active.transform.position) ? distance : float.MaxValue;
+        }
 
         private bool Enter()
         {
@@ -100,7 +99,9 @@ namespace Darkfall.Gameplay
             var targetVisibility = dungeon != null && dungeon.IsVisible(
                 Mathf.FloorToInt(transform.position.x), Mathf.FloorToInt(transform.position.y)) ? 1f : 0f;
             visibility = Mathf.MoveTowards(visibility, targetVisibility, Time.deltaTime * 6f);
-            var lockedTint = new Color(.42f, .38f, .36f, visibility * .72f);
+            var lockedTint = GameManager.Instance?.GuardianAlive == true
+                ? new Color(.40f, .12f, .10f, visibility * .55f)
+                : new Color(.68f, .59f, .48f, visibility * .87f);
             var openTint = new Color(1f, .82f, .64f, visibility);
             if (spriteRenderer != null) spriteRenderer.color = empowered ? openTint : lockedTint;
             if (groundGlow != null)

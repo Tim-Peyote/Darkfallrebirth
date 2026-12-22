@@ -13,13 +13,14 @@ namespace Darkfall.Gameplay
         private Color color;
         private ProjectileVisualStyle visualStyle;
         private float sourceElevation;
-        private bool elevationCaptured;
 
         public static void Spawn(Vector2 position, Vector2 direction, float damage, Color color, Action<EnemyController> onHit = null)
         {
             var gameObject = new GameObject("Fireball");
+            gameObject.transform.SetParent(GameManager.Instance.LevelRoot, false);
             gameObject.transform.position = position;
             var projectile = gameObject.AddComponent<Projectile>();
+            projectile.sourceElevation = GameManager.Instance.Dungeon.SurfaceHeight(position);
             projectile.direction = direction.normalized;
             projectile.damage = damage;
             projectile.expiresAt = Time.time + 2.5f;
@@ -32,27 +33,30 @@ namespace Darkfall.Gameplay
         {
             var game = GameManager.Instance;
             if (game == null || game.IsPaused || game.Dungeon == null) return;
-            if (!elevationCaptured)
+            if (Time.time >= expiresAt) { Finish(false); return; }
+            var travel = 9f * Time.deltaTime;
+            var count = Mathf.CeilToInt(travel / .12f);
+            for (var i = 0; i < count; i++)
             {
-                sourceElevation = game.Dungeon.SurfaceHeight(transform.position);
-                elevationCaptured = true;
-            }
-            transform.position += (Vector3)(direction * (9f * Time.deltaTime));
-            if (Mathf.Abs(game.Dungeon.SurfaceHeight(transform.position) - sourceElevation) > .30f)
-            {
+                var current = (Vector2)transform.position;
+                var next = current + direction * (travel / count);
+                if (!game.Dungeon.CanTraverse(current, next, .05f) ||
+                    Mathf.Abs(game.Dungeon.SurfaceHeight(next) - sourceElevation) > .30f)
+                {
+                    Finish(true);
+                    return;
+                }
+                transform.position = next;
+                var enemy = EnemyController.FindNearest(transform.position, .48f);
+                if (enemy == null) continue;
+                if (enemy.TakeDamage(damage))
+                {
+                    BattleFeedback.Burst(enemy.transform.position, color, 8);
+                    onHit?.Invoke(enemy);
+                }
                 Finish(true);
                 return;
             }
-            var enemy = EnemyController.FindNearest(transform.position, 0.48f);
-            if (enemy != null)
-            {
-                enemy.TakeDamage(damage);
-                onHit?.Invoke(enemy);
-                Finish(true);
-                return;
-            }
-            if (!game.Dungeon.CanOccupy(transform.position, 0.05f)) Finish(true);
-            else if (Time.time >= expiresAt) Finish(false);
         }
 
         private void Finish(bool impact)

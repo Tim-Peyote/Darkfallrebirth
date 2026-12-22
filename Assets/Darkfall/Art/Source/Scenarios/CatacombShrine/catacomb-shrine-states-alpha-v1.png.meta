@@ -260,7 +260,12 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      catacomb-shrine-states-alpha-v1_0: -6793770173975989795
+      catacomb-shrine-states-alpha-v1_1: -257144011327003699
+      catacomb-shrine-states-alpha-v1_2: 8459384636999257174
+      catacomb-shrine-states-alpha-v1_3: 5269593504614530221
+      catacomb-shrine-states-alpha-v1_4: 5519825793561295472
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

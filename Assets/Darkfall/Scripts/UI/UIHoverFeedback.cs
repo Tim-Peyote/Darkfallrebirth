@@ -25,9 +25,22 @@ namespace Darkfall.UI
             transform.localScale = Vector3.Lerp(transform.localScale, restingScale * target, response);
         }
 
-        public void OnPointerEnter(PointerEventData eventData) => target = hoverScale;
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            target = hoverScale;
+            Darkfall.Core.GameManager.Instance?.Audio?.PlayEffect("Focus", .21f);
+        }
+        private void OnDisable()
+        {
+            target = 1f;
+            transform.localScale = restingScale;
+        }
         public void OnPointerExit(PointerEventData eventData) => target = 1f;
-        public void OnPointerDown(PointerEventData eventData) => target = .985f;
+        public void OnPointerDown(PointerEventData eventData)
+        {
+            target = .985f;
+            Darkfall.Core.GameManager.Instance?.Audio?.PlayEffect("Press", .39f);
+        }
         public void OnPointerUp(PointerEventData eventData) => target = hoverScale;
     }
 }

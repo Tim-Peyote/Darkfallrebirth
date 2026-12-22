@@ -13,7 +13,6 @@ namespace Darkfall.World
 
     internal sealed class DungeonContour
     {
-        public readonly List<Vector2[]> FloorPolygons = new List<Vector2[]>();
         public readonly List<DungeonContourSegment> Segments = new List<DungeonContourSegment>();
 
         public static DungeonContour Build(DungeonData data)
@@ -27,7 +26,7 @@ namespace Darkfall.World
                 var bottomRight = new Vector2(x + 1, y);
                 var topRight = new Vector2(x + 1, y + 1);
                 var topLeft = new Vector2(x, y + 1);
-                AddPolygon(result, bottomLeft, bottomRight, topRight, topLeft);
+
 
                 // Collision cells occupy [x,x+1] x [y,y+1]. Keeping the visual boundary on the
                 // same integer grid removes the half-cell bevels and artificial diamonds created
@@ -39,9 +38,6 @@ namespace Darkfall.World
             }
             return result;
         }
-
-        private static void AddPolygon(DungeonContour result, params Vector2[] points) =>
-            result.FloorPolygons.Add(points);
 
         private static void AddSegment(DungeonContour result, Vector2 from, Vector2 to, int mask) =>
             result.Segments.Add(new DungeonContourSegment(from, to, mask));

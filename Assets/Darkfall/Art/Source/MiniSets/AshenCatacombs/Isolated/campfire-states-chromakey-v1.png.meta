@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      campfire-states-chromakey-v1_0: 3888888801277796789
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

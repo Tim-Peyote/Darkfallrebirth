@@ -11,7 +11,7 @@ namespace Darkfall.World
         {
             if (depth % 10 == 0)
             {
-                var bossArena = GenerateBossArena();
+                var bossArena = GenerateBossArena((depth / 10 - 1) % 5);
                 bossArena.SetGenerationInfo(new DungeonGenerationInfo
                 {
                     depth = depth, seed = seed, strategy = "boss-arena"
@@ -218,13 +218,11 @@ namespace Darkfall.World
         {
             if (draft.StrategyId == "ashen-catacombs") AssignAshenRoomThemes(draft);
             else AssignRoomThemes(draft.Rooms, draft.BiomeStyle, draft.Seed);
-            if (draft.StrategyId == "ashen-catacombs")
-                DungeonSetPieceFitter.FitAshenCatacombs(dungeon, draft.Seed);
+            DungeonSetPieceFitter.Fit(dungeon, draft.Depth, draft.Seed);
             ReserveThemedSetPieces(dungeon);
             BuildArchitectureGrammar(dungeon, draft.Depth, draft.Seed, arrivalThreshold);
             BuildHazardGrammar(dungeon, draft.BiomeStyle, draft.Depth, draft.Seed);
-            if (draft.StrategyId == "ashen-catacombs")
-                DungeonMiniSetMatcher.MatchAshenCatacombs(dungeon, draft.Seed);
+            DungeonMiniSetMatcher.Match(dungeon, draft.Seed);
         }
 
         private static void AssignAshenRoomThemes(DungeonLayoutPlan draft)
@@ -411,7 +409,7 @@ namespace Darkfall.World
                         DungeonRoomTheme.Ossuary, DungeonRoomTheme.Armory,
                         DungeonRoomTheme.Ritual
                     };
-                    room.theme = score % 5 == 0
+                    room.theme = i == 1 || score % 4 == 0
                         ? biomeStyle == 1 ? DungeonRoomTheme.Forge
                         : biomeStyle == 2 ? DungeonRoomTheme.Cistern
                         : biomeStyle == 3 ? DungeonRoomTheme.Garden
@@ -420,6 +418,21 @@ namespace Darkfall.World
                         : common[(score / 7) % common.Length];
                 }
                 rooms[i] = room;
+            }
+
+            // Keep the chapter's signature room (index 1). The encounter deck needs a
+            // suitable host for each possible card, even on a roll with a single theme.
+            var hosts = new List<int>();
+            for (var i = 2; i < rooms.Count - 1; i++)
+                if (rooms[i].bounds.width >= 7 && rooms[i].bounds.height >= 7) hosts.Add(i);
+            hosts.Sort((a, b) => ArchitectureRoomScore(a, seed).CompareTo(ArchitectureRoomScore(b, seed)));
+            var themes = new[] { DungeonRoomTheme.Shrine, DungeonRoomTheme.Reliquary,
+                DungeonRoomTheme.Ritual, DungeonRoomTheme.Ossuary };
+            for (var i = 0; i < themes.Length && i < hosts.Count; i++)
+            {
+                var room = rooms[hosts[i]];
+                room.theme = themes[i];
+                rooms[hosts[i]] = room;
             }
         }
 
@@ -436,16 +449,27 @@ namespace Darkfall.World
                 if (bounds.width >= 8 && bounds.height >= 8 && HazardFitsTheme(data.Rooms[i].theme, biomeStyle))
                     candidates.Add(i);
             }
-            // A chapter can legitimately roll no signature room; topology still gets a field,
-            // but never by borrowing the protected arrival or exit.
-            if (candidates.Count == 0)
-                for (var i = 1; i < data.Rooms.Count - 1; i++)
-                    if (data.Rooms[i].bounds.width >= 8 && data.Rooms[i].bounds.height >= 8) candidates.Add(i);
-            if (candidates.Count == 0) return;
-            var budget = Mathf.Clamp(depth / 12 + 1, 1, 3);
-            var random = new System.Random(seed ^ 0x6A09E667);
-            for (var field = 0; field < budget && candidates.Count > 0; field++)
+            var fallback = new List<int>();
+            for (var i = 1; i < data.Rooms.Count - 1; i++)
             {
+                var room = data.Rooms[i];
+                if (!candidates.Contains(i) && room.bounds.width >= 7 && room.bounds.height >= 7)
+                    fallback.Add(i);
+            }
+            // Keep the first two floors safe to learn. Then try unreserved side rooms if the
+            // themed rooms conflict with a stair or encounter. Prefer one field to none.
+            if (depth <= 2) return;
+            // Try another chamber when the first channel would cut through a protected feature.
+            var budget = biomeStyle == 2 ? 4 : biomeStyle == 1 ? 3 : Mathf.Clamp(depth / 12 + 1, 1, 3);
+            var random = new System.Random(seed ^ 0x6A09E667);
+            while (budget > 0)
+            {
+                if (candidates.Count == 0)
+                {
+                    if (data.Hazards.Count != 0 || fallback.Count == 0) break;
+                    candidates = fallback;
+                    budget = 1;
+                }
                 var pick = random.Next(candidates.Count);
                 var roomIndex = candidates[pick];
                 candidates.RemoveAt(pick);
@@ -454,22 +478,25 @@ namespace Darkfall.World
                 // from one room boundary, meanders without teleporting or doubling back, and
                 // leaves through the opposite boundary. This guarantees exactly two meaningful
                 // terminals and keeps every visual module four-neighbour connected.
-                var path = BuildDirectedHazardPath(bounds, random);
+                List<Vector2Int> path = null;
+                for (var attempt = 0; attempt < 6; attempt++)
+                {
+                    var route = BuildDirectedHazardPath(bounds, random);
+                    if (route.Count < 3 || route.Exists(cell =>
+                        (data.SemanticsAt(cell) & (DungeonCellSemantic.EventReserved | DungeonCellSemantic.Door |
+                         DungeonCellSemantic.Stair | DungeonCellSemantic.NoDecor)) != 0 ||
+                        data.ElevationLevel(cell.x, cell.y) != 0)) continue;
+                    path = route;
+                    break;
+                }
+                if (path == null) continue;
+                budget--;
                 var cells = new HashSet<Vector2Int>(path);
-                if (path.Count < 3) continue;
-                var overlapsSetPiece = false;
-                foreach (var cell in cells)
-                    if (data.HasSemantic(cell, DungeonCellSemantic.EventReserved))
-                    {
-                        overlapsSetPiece = true;
-                        break;
-                    }
-                if (overlapsSetPiece) continue;
 
                 var kind = (DungeonHazardKind)Mathf.Clamp(biomeStyle, 0, 4);
                 var damage = kind == DungeonHazardKind.Lava ? 16f :
                     kind == DungeonHazardKind.VoidRift ? 13f : 9f;
-                var crossing = path.Count >= 7 ? path[path.Count / 2] : new Vector2Int(-1, -1);
+                var crossing = path.Count >= 5 ? path[path.Count / 2] : new Vector2Int(-1, -1);
                 var flowIndices = new Dictionary<Vector2Int, int>();
                 for (var i = 0; i < path.Count; i++)
                     if (!flowIndices.ContainsKey(path[i])) flowIndices[path[i]] = i;
@@ -628,7 +655,7 @@ namespace Darkfall.World
             return false;
         }
 
-        private static DungeonData GenerateBossArena()
+        private static DungeonData GenerateBossArena(int chapter)
         {
             const int size = 30;
             var floor = new bool[size, size];
@@ -639,15 +666,32 @@ namespace Darkfall.World
                 var right = 25 - x;
                 var bottom = y - 4;
                 var top = 25 - y;
-                // Boss rooms are monumental octagons rather than the largest rectangle in a run.
-                if (left + bottom < 5 || right + bottom < 5 || left + top < 5 || right + top < 5) continue;
-                floor[x, y] = true;
+                var edgeX = Mathf.Min(left, right);
+                var edgeY = Mathf.Min(bottom, top);
+                // Keep a clear arrival and exit on the central axis, vary cover and flank routes.
+                var dx = Mathf.Abs(x - 14.5f);
+                var dy = Mathf.Abs(y - 14.5f);
+                switch (chapter)
+                {
+                    case 0: // crypt, four tombs
+                        floor[x,y] = edgeX + edgeY >= 5 && !(dx >= 3.5f && dx <= 4.5f && dy >= 3.5f && dy <= 4.5f);
+                        break;
+                    case 1: // forge, two crucibles between three combat lanes
+                        floor[x,y] = !(dx < 5f && dy >= 2.5f && dy <= 4.5f) && edgeX + edgeY >= 2;
+                        break;
+                    case 2: // cistern, split approach around a central well
+                        floor[x,y] = dx * dx + dy * dy <= 116 && dx * dx + dy * dy >= 10;
+                        break;
+                    case 3: // grove, offset pockets of cover
+                        floor[x,y] = edgeX + edgeY >= 4 &&
+                            (x - 11) * (x - 11) + (y - 18) * (y - 18) >= 6 &&
+                            (x - 18) * (x - 18) + (y - 11) * (y - 11) >= 6;
+                        break;
+                    default: // sanctum, cruciform hall with a pair of obelisks
+                        floor[x,y] = (dx < 6 || dy < 6) && !(dx < 1 && dy >= 3 && dy <= 5);
+                        break;
+                }
             }
-            var pillars = new[] { new Vector2Int(10, 10), new Vector2Int(19, 10), new Vector2Int(10, 19), new Vector2Int(19, 19) };
-            foreach (var pillar in pillars)
-                for (var x = pillar.x; x < pillar.x + 2; x++)
-                for (var y = pillar.y; y < pillar.y + 2; y++)
-                    floor[x, y] = false;
             var dungeon = new DungeonData(floor, new List<DungeonRoom>
             {
                 // Boss floors are a single open encounter composition. This first logical region
@@ -714,7 +758,7 @@ namespace Darkfall.World
             CarveDisc(floor, to.x, to.y, width + 1);
         }
 
-        private static void CarveAxisCorridor(bool[,] floor, Vector2Int from, Vector2Int to, int width)
+        internal static void CarveAxisCorridor(bool[,] floor, Vector2Int from, Vector2Int to, int width)
         {
             var step = new Vector2Int(Math.Sign(to.x - from.x), Math.Sign(to.y - from.y));
             var current = from;
@@ -847,7 +891,13 @@ namespace Darkfall.World
                 if (bounds.width < 8 || bounds.height < 8) continue;
                 roomCandidates.Add(roomIndex);
             }
-            roomCandidates.Sort((a, b) => ArchitectureRoomScore(a, seed).CompareTo(ArchitectureRoomScore(b, seed)));
+            roomCandidates.Sort((a, b) =>
+            {
+                var occupiedA = data.HasSemantic(data.Rooms[a].Center, DungeonCellSemantic.NoDecor);
+                var occupiedB = data.HasSemantic(data.Rooms[b].Center, DungeonCellSemantic.NoDecor);
+                return occupiedA != occupiedB ? occupiedA.CompareTo(occupiedB) :
+                    ArchitectureRoomScore(a, seed).CompareTo(ArchitectureRoomScore(b, seed));
+            });
             foreach (var roomIndex in roomCandidates)
             {
                 if (platformTransitions.Count >= platformBudget) break;
@@ -873,13 +923,17 @@ namespace Darkfall.World
                 var vertical = ArchitectureRoomScore(roomIndex, seed ^ 0x71A17) % 2 == 0;
                 var stairWidth = (vertical ? platform.height : platform.width) >= 5 &&
                                  ArchitectureRoomScore(roomIndex, seed ^ 0x57A175) % 3 == 0 ? 3 : 2;
+                // Put the lower landing toward the camera for both an ascent and a recess.
+                // Integer endpoints align the stair aperture with complete wall segments.
                 var transition = vertical
                     ? new ArchitectureThreshold(roomIndex,
-                        new Vector2(platform.xMax, platform.yMin + platform.height / 2f), true, true,
-                        stairWidth, true)
+                        new Vector2(level > 0 ? platform.xMax : platform.xMin,
+                            platform.yMin + (platform.height - stairWidth) / 2 + stairWidth * .5f),
+                        true, true, stairWidth, true)
                     : new ArchitectureThreshold(roomIndex,
-                        new Vector2(platform.xMin + platform.width / 2f, platform.yMax), false, true,
-                        stairWidth, true);
+                        new Vector2(platform.xMin + (platform.width - stairWidth) / 2 + stairWidth * .5f,
+                            level > 0 ? platform.yMax : platform.yMin),
+                        false, true, stairWidth, true);
                 platformTransitions.Add(transition);
                 thresholds.Add(transition);
             }

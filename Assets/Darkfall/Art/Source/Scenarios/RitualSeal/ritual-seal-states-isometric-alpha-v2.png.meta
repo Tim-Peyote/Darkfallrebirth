@@ -210,7 +210,10 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      ritual-seal-states-isometric-alpha-v2_0: 2639946710831988355
+      ritual-seal-states-isometric-alpha-v2_1: -7315888625533226550
+      ritual-seal-states-isometric-alpha-v2_2: 8755437573720965723
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

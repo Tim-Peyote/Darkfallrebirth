@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      rubble-block-chromakey-v1_0: -1217138469941226307
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

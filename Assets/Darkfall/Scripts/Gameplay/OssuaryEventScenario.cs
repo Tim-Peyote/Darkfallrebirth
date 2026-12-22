@@ -77,6 +77,7 @@ namespace Darkfall.Gameplay
                 Vector2.Distance(anchor, playerPosition) > ActivationRadius) return;
             armedAt = Time.time;
             altarVisual?.SetArmed(true);
+            GameManager.Instance.Audio.PlayAt("Threat", transform.position, .66f);
             CombatVfx.SpawnPulse(anchor, CurseColor, CurseRadius, TelegraphSeconds);
         }
 
@@ -117,7 +118,7 @@ namespace Darkfall.Gameplay
             dormant = Load("dormant");
             armed = Load("armed");
             resolved = Load("resolved");
-            transform.position = IsoWorld.Project(logicalPosition, .06f);
+            transform.position = IsoWorld.Project(logicalPosition, .06f + GameManager.Instance.Dungeon.SurfaceHeight(logicalPosition));
             spriteRenderer = gameObject.AddComponent<SpriteRenderer>();
             spriteRenderer.sprite = dormant;
             spriteRenderer.sortingOrder = IsoWorld.SortingOrder(logicalPosition, 1014);

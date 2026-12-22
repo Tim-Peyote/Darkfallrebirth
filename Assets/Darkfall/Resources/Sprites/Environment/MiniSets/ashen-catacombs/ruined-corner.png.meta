@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      ruined-corner_0: -8120749412778684082
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

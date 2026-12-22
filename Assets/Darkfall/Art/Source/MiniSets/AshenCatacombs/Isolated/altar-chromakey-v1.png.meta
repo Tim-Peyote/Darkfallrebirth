@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      altar-chromakey-v1_0: 5495753051545902884
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

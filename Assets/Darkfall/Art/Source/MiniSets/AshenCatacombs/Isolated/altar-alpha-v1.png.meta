@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      altar-alpha-v1_0: 5807784886359652141
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

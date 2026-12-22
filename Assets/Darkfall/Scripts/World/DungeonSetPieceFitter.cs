@@ -5,28 +5,48 @@ namespace Darkfall.World
 {
     public static class DungeonSetPieceFitter
     {
-        public static void FitAshenCatacombs(DungeonData dungeon, int seed)
+        // One rotation per run and chapter. The nine floors share a deck, so a fixed seed
+        // does not repeat the same mandatory encounters on every descent.
+        public const int SeedStep = 7919;
+
+        public static int EncounterIndex(int depth, int seed)
+        {
+            var run = unchecked((uint)(seed - depth * SeedStep));
+            return ((int)(run % 9) + (depth - 1) % 10 + (depth - 1) / 10 * 4) % 9;
+        }
+
+        public static bool WantsShrine(int index) => index == 0 || index == 3 || index == 5 || index == 8;
+        public static bool WantsElite(int index) => index == 1 || index == 3 || index == 6 || index == 8;
+        public static bool WantsOssuary(int index) => index == 2 || index == 3 || index == 5 || index == 7;
+
+        public static void Fit(DungeonData dungeon, int depth, int seed)
         {
             if (dungeon == null || dungeon.Rooms.Count < 2) return;
             Reserve(dungeon, DungeonSetPieceKind.Entrance, 0, 3, true);
             Reserve(dungeon, DungeonSetPieceKind.Portal, dungeon.Rooms.Count - 1, 3, true);
 
+            var index = EncounterIndex(depth, seed);
             var usedRooms = new HashSet<int> { 0, dungeon.Rooms.Count - 1 };
-            FitBest(dungeon, usedRooms, DungeonSetPieceKind.Shrine, 5,
-                room => room.theme == DungeonRoomTheme.Shrine ? 10000 : int.MinValue, seed ^ 0x13579);
+            if (WantsShrine(index))
+                FitBest(dungeon, usedRooms, DungeonSetPieceKind.Shrine, 5,
+                    room => room.theme == DungeonRoomTheme.Shrine ? 10000 : int.MinValue, seed ^ 0x13579);
             FitBest(dungeon, usedRooms, DungeonSetPieceKind.TreasureVault, 3,
                 room => room.theme == DungeonRoomTheme.Reliquary ? 9000 : int.MinValue, seed ^ 0x24680);
-            FitBest(dungeon, usedRooms, DungeonSetPieceKind.EliteArena, 3,
-                room => room.theme == DungeonRoomTheme.Ritual ? 7000 : int.MinValue,
-                seed ^ 0x51A7E);
-            FitBest(dungeon, usedRooms, DungeonSetPieceKind.EventRoom, 3,
-                room => room.theme == DungeonRoomTheme.Ossuary ? 5000 : int.MinValue, seed ^ 0xE7E17);
-            FitBest(dungeon, usedRooms, DungeonSetPieceKind.MimicLair, 3,
-                room => room.theme == DungeonRoomTheme.Reliquary || room.theme == DungeonRoomTheme.Ossuary ? 4000 : 0,
-                seed ^ 0xA11CE);
+            if (WantsElite(index))
+                FitBest(dungeon, usedRooms, DungeonSetPieceKind.EliteArena, 3,
+                    room => room.theme == DungeonRoomTheme.Ritual ? 7000 : int.MinValue,
+                    seed ^ 0x51A7E);
+            if (WantsOssuary(index))
+                FitBest(dungeon, usedRooms, DungeonSetPieceKind.EventRoom, 3,
+                    room => room.theme == DungeonRoomTheme.Ossuary ? 5000 : int.MinValue, seed ^ 0xE7E17);
+            if (index == 4)
+                FitBest(dungeon, usedRooms, DungeonSetPieceKind.MimicLair, 3,
+                    room => room.theme == DungeonRoomTheme.Reliquary || room.theme == DungeonRoomTheme.Ossuary ? 4000 : 0,
+                    seed ^ 0xA11CE);
             FitBest(dungeon, usedRooms, DungeonSetPieceKind.BiomeLandmark, 5,
                 room => room.bounds.width * room.bounds.height, seed ^ 0xB10BE);
-            FitRewardDeadEnds(dungeon, usedRooms, seed ^ 0x7EAD);
+            if (DungeonVisualProfile.ForDepth(depth).Id == "ashen-catacombs")
+                FitRewardDeadEnds(dungeon, usedRooms, seed ^ 0x7EAD);
         }
 
         private static void FitRewardDeadEnds(DungeonData dungeon, HashSet<int> usedRooms, int seed)

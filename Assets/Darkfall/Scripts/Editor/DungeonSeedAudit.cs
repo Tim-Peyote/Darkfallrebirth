@@ -208,7 +208,7 @@ namespace Darkfall.Editor
 
             ValidateArchitecture(dungeon, depth, failures);
             ValidateHazards(dungeon, failures);
-            ValidateAshenScenarioContracts(dungeon, depth, failures);
+            ValidateScenarioContracts(dungeon, depth, failures);
 
             // Exercise representative structural-decor placements. Accepted obstacles must not
             // disconnect any semantic room centre from the arrival room.
@@ -226,7 +226,7 @@ namespace Darkfall.Editor
             }
 
             // Determinism is sampled rather than doubled for all 5000 cases.
-            if (Mathf.Abs(seed % 50) == 0)
+            if (Mathf.Abs(seed % 47) == 0)
             {
                 var duplicateBalance = GameBalance.RuntimeDefault();
                 try
@@ -242,10 +242,16 @@ namespace Darkfall.Editor
             return failures;
         }
 
-        private static void ValidateAshenScenarioContracts(DungeonData dungeon, int depth,
+        private static void ValidateScenarioContracts(DungeonData dungeon, int depth,
             List<string> failures)
         {
-            if (depth < 1 || depth > 9) return;
+            if (depth % 10 == 0) return;
+            ValidateMiniSetContracts(dungeon, failures);
+            if (!dungeon.TryGetSetPiece(DungeonSetPieceKind.Entrance, out _) ||
+                !dungeon.TryGetSetPiece(DungeonSetPieceKind.Portal, out _))
+                failures.Add("Missing transition reservations");
+            var ashen = (depth - 1) / 10 % 5 == 0;
+            var pattern = DungeonSetPieceFitter.EncounterIndex(depth, dungeon.GenerationInfo.seed);
 
             var treasureVaults = 0;
             var eliteArenas = 0;
@@ -253,7 +259,7 @@ namespace Darkfall.Editor
             var shrines = 0;
             var rituals = 0;
             var ossuaries = 0;
-            for (var i = 1; i < dungeon.Rooms.Count - 1; i++)
+            for (var i = 1; ashen && i < dungeon.Rooms.Count - 1; i++)
             {
                 var room = dungeon.Rooms[i];
                 var area = room.bounds.width * room.bounds.height;
@@ -303,14 +309,20 @@ namespace Darkfall.Editor
                 }
             }
 
-            if (treasureVaults == 0) failures.Add("Ashen Catacombs has no TreasureVault");
-            if (eliteArenas != 1) failures.Add($"Ashen Catacombs has {eliteArenas} EliteArena set pieces; expected 1");
-            if (eventRooms != 1) failures.Add($"Ashen Catacombs has {eventRooms} EventRoom set pieces; expected 1");
+            if (treasureVaults == 0) failures.Add("No TreasureVault");
+            if (eliteArenas != (DungeonSetPieceFitter.WantsElite(pattern) ? 1 : 0))
+                failures.Add("Elite arena does not match the encounter deck");
+            if (eventRooms != (DungeonSetPieceFitter.WantsOssuary(pattern) ? 1 : 0))
+                failures.Add("Ossuary does not match the encounter deck");
+            if (dungeon.TryGetSetPiece(DungeonSetPieceKind.Shrine, out _) != DungeonSetPieceFitter.WantsShrine(pattern))
+                failures.Add("Shrine does not match the encounter deck");
+            if (dungeon.TryGetSetPiece(DungeonSetPieceKind.MimicLair, out _) != (pattern == 4))
+                failures.Add("Mimic does not match the encounter deck");
+            if (!ashen) return;
             if (shrines != 1) failures.Add($"Ashen Catacombs has {shrines} Shrine themes; expected 1");
             if (rituals != 1) failures.Add($"Ashen Catacombs has {rituals} Ritual themes; expected 1");
             if (ossuaries != 1) failures.Add($"Ashen Catacombs has {ossuaries} Ossuary themes; expected 1");
             ValidateMajorThemeSpacing(dungeon, failures);
-            ValidateMiniSetContracts(dungeon, failures);
         }
 
         private static void ValidateMiniSetContracts(DungeonData dungeon, List<string> failures)
@@ -379,6 +391,19 @@ namespace Darkfall.Editor
                 if (feature.Kind == DungeonArchitectureKind.ElevationStairs)
                 {
                     var normal = feature.Vertical ? Vector2.right : Vector2.up;
+                    var tangent = feature.Vertical ? Vector2.up : Vector2.right;
+                    for (var lane = 0; lane < feature.Width; lane++)
+                    {
+                        var origin = feature.Position + tangent * (lane + .5f - feature.Width * .5f);
+                        for (var step = -5; step < 15; step++)
+                        {
+                            var a = origin + normal * (step * .1f);
+                            var b = origin + normal * ((step + 1) * .1f);
+                            if (dungeon.CanTraverse(a, b, .30f) && dungeon.CanTraverse(b, a, .30f)) continue;
+                            failures.Add($"Stair lane {lane} blocked at step {step}");
+                            break;
+                        }
+                    }
                     var firstSide = feature.Position - normal * .55f;
                     var secondSide = feature.Position + normal * .55f;
                     if (dungeon.SharesCombatElevation(firstSide, secondSide))
@@ -469,7 +494,7 @@ namespace Darkfall.Editor
                 {
                     var next = cell + direction;
                     if (!IsInside(dungeon, next) || distances[next.x, next.y] >= 0 ||
-                        !dungeon.IsFloor(next.x, next.y)) continue;
+                        !dungeon.CanStepBetweenCells(cell, next)) continue;
                     distances[next.x, next.y] = distances[cell.x, cell.y] + 1;
                     queue.Enqueue(next);
                 }

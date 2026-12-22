@@ -471,6 +471,21 @@ namespace Darkfall.Gameplay
             };
         }
 
+        public bool PreviewEquip(ItemInstance item, PlayerController player,
+            out int slot, out ItemInstance current, out ItemInstance offHand)
+        {
+            current = null;
+            offHand = null;
+            slot = -1;
+            if (item == null || Array.IndexOf(Equipment, item) >= 0) return false;
+            slot = FindEquipmentSlot(item);
+            if (slot < 0 || !string.IsNullOrEmpty(GetEquipFailure(item, slot, player))) return false;
+            current = Equipment[slot];
+            if (slot == (int)EquipmentSlot.MainHand && IsTwoHanded(item))
+                offHand = Equipment[(int)EquipmentSlot.OffHand];
+            return true;
+        }
+
         private int FindEquipmentSlot(ItemInstance item)
         {
             int[] candidates = item.kind switch

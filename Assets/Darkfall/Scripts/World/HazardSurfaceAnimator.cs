@@ -34,6 +34,15 @@ namespace Darkfall.World
                 kind == DungeonHazardKind.VoidRift ? .14f : .1f;
         }
 
+        public void Extinguish()
+        {
+            enabled = false;
+            if (mesh == null || animatedColors == null) return;
+            for (var i = 0; i < animatedColors.Length; i++)
+                animatedColors[i] = new Color(.20f, .19f, .18f, .28f);
+            mesh.colors = animatedColors;
+        }
+
         private void Update()
         {
             if (mesh == null || baseColors == null || flowCoordinates == null || Time.time < nextFrame) return;

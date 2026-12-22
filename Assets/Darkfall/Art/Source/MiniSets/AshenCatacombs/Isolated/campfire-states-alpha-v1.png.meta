@@ -385,7 +385,17 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      campfire-states-alpha-v1_0: -80260598613057142
+      campfire-states-alpha-v1_1: 3918508655335537479
+      campfire-states-alpha-v1_2: 5535359387946902028
+      campfire-states-alpha-v1_3: 5258515938695135139
+      campfire-states-alpha-v1_4: -7097335453869084922
+      campfire-states-alpha-v1_5: -6419194892174639894
+      campfire-states-alpha-v1_6: -362525568390829497
+      campfire-states-alpha-v1_7: 8991710944341454199
+      campfire-states-alpha-v1_8: -78848525806972472
+      campfire-states-alpha-v1_9: -2739437951896212991
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

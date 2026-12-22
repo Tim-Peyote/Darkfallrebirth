@@ -55,7 +55,7 @@ namespace Darkfall.World
             {
                 if (!dungeon.IsFloor(x, y)) continue;
                 var index = vertices.Count;
-                var height = dungeon.SurfaceHeight(new Vector2(x + .5f, y + .5f)) + .04f;
+                var height = dungeon.FloorHeight(x, y) + .04f;
                 var logical = new[]
                 {
                     new Vector2(x, y), new Vector2(x + 1, y),

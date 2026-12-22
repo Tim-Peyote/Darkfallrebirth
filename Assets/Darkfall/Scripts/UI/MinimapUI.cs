@@ -13,6 +13,7 @@ namespace Darkfall.UI
         private int width;
         private int height;
         private int textureSize;
+        private Color32[] colors;
         private float nextRefresh;
 
         public void Initialize(GameManager manager, RawImage image)
@@ -40,12 +41,12 @@ namespace Darkfall.UI
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp
             };
+            colors = new Color32[textureSize * textureSize];
             target.texture = texture;
         }
 
         private void Draw()
         {
-            var colors = new Color32[textureSize * textureSize];
             var unknown = new Color32(2, 2, 3, 255);
             var exploredFloor = new Color32(42, 39, 36, 255);
             var visibleFloor = new Color32(86, 74, 58, 255);
@@ -53,16 +54,23 @@ namespace Darkfall.UI
             for (var y = 0; y < height; y++)
             for (var x = 0; x < width; x++)
             {
-                if (!game.Dungeon.IsExplored(x, y)) continue;
+                if (!game.Dungeon.IsFloor(x, y) ||
+                    (!game.Dungeon.MapSurveyed && !game.Dungeon.IsExplored(x, y))) continue;
                 SetCell(colors, x, y, game.Dungeon.IsVisible(x, y) ? visibleFloor : exploredFloor);
             }
-            foreach (var enemy in EnemyController.Snapshot())
+            if (game.Landmark != null && !game.Landmark.Spent)
+            {
+                var point = game.Landmark.transform.position;
+                if (game.Dungeon.IsExplored(Mathf.FloorToInt(point.x), Mathf.FloorToInt(point.y)))
+                    SetMarker(colors, point, new Color32(92, 207, 197, 255));
+            }
+            foreach (var enemy in EnemyController.Living)
                 if (enemy != null && IsVisible(enemy.transform.position))
                     Set(colors, enemy.transform.position, enemy.IsBoss ? new Color32(235, 42, 35, 255) : new Color32(146, 38, 31, 255));
             var portal = ExitPortal.Active;
             if (portal != null)
             {
-                if (portal.IsEmpowered)
+                if (portal.IsEmpowered || game.Dungeon.MapSurveyed)
                     SetMarker(colors, portal.transform.position, new Color32(245, 126, 35, 255));
             }
             Set(colors, game.Player.transform.position, new Color32(231, 189, 92, 255));

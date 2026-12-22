@@ -57,6 +57,7 @@ namespace Darkfall.World
         [SerializeField] private bool followDungeonSurface = true;
         private Renderer[] renderers;
         private int[] rendererOffsets;
+        public float VisualLift { set => elevation = value; }
         public Vector2 LogicalPosition => logicalOwner != null ? (Vector2)logicalOwner.position : Vector2.zero;
 
         public void Initialize(Transform owner, float visualElevation = 0f, int orderOffset = 1000,
@@ -80,13 +81,8 @@ namespace Darkfall.World
                 ? dungeon.SurfaceHeight(logicalOwner.position)
                 : 0f;
             transform.position = IsoWorld.Project(logicalOwner.position, elevation + surface);
-            if (renderers == null || renderers.Length == 0) CacheRenderers();
-            // The stair sprite must remain part of the architectural join, above its platform
-            // fascia. While an actor occupies the narrow traversable flight, lift only the actor
-            // in depth so the single-piece stair art cannot swallow their feet or torso.
-            var stairActorBoost = followDungeonSurface && dungeon != null &&
-                                  dungeon.IsOnElevationStair(logicalOwner.position) ? 72 : 0;
-            var order = IsoWorld.SortingOrder(logicalOwner.position, sortingOffset + stairActorBoost);
+            if (renderers == null) CacheRenderers();
+            var order = IsoWorld.SortingOrder(logicalOwner.position, sortingOffset);
             for (var i = 0; i < renderers.Length; i++)
                 if (renderers[i] != null) renderers[i].sortingOrder = order + rendererOffsets[i];
         }

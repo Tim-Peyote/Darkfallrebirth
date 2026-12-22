@@ -210,7 +210,10 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      campfire-04_0: 6008624502780723834
+      campfire-04_1: -6917939236383362312
+      campfire-04_2: 6885015133899517494
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

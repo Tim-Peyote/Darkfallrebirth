@@ -41,21 +41,21 @@ namespace Darkfall.World
         private static readonly IDungeonLayoutStrategy[] Chapters =
         {
             new AshenCatacombsStrategy(),
-            new RoomCorridorStrategy("ember-vaults", 1),
-            new RoomCorridorStrategy("drowned-crypt", 2),
-            new RoomCorridorStrategy("charnel-gardens", 3),
-            new RoomCorridorStrategy("obsidian-sanctum", 4)
+            new ChapterStrategy("ember-vaults", 1),
+            new ChapterStrategy("drowned-crypt", 2),
+            new ChapterStrategy("charnel-gardens", 3),
+            new ChapterStrategy("obsidian-sanctum", 4)
         };
 
         public static IDungeonLayoutStrategy ForDepth(int depth) =>
             Chapters[Math.Max(0, (depth - 1) / 10) % Chapters.Length];
 
-        private sealed class RoomCorridorStrategy : IDungeonLayoutStrategy
+        private sealed class ChapterStrategy : IDungeonLayoutStrategy
         {
             public string Id { get; }
             private readonly int biomeStyle;
 
-            public RoomCorridorStrategy(string id, int biomeStyle)
+            public ChapterStrategy(string id, int biomeStyle)
             {
                 Id = id;
                 this.biomeStyle = biomeStyle;
@@ -63,7 +63,7 @@ namespace Darkfall.World
 
             public DungeonLayoutPlan Generate(GameBalance balance, int depth, int seed)
             {
-                var plan = DungeonGenerator.BuildRoomCorridorLayout(balance, depth, seed, biomeStyle);
+                var plan = ChapterLayouts.Build(balance, depth, seed, biomeStyle);
                 plan.StrategyId = Id;
                 return plan;
             }

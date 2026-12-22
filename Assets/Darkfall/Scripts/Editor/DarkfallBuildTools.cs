@@ -27,6 +27,8 @@ namespace Darkfall.Editor
                                            Mathf.Rad2Deg - 26.565052f) < .001f,
                 "Isometric art contract: projected ground-edge angle changed without updating art");
             failures += Require(File.Exists(MainScene), "Main scene is missing");
+            failures += Require(Resources.Load<Texture2D>("Art/Wordmark") != null, "Missing title wordmark");
+            failures += Require(Resources.Load<Texture2D>("Art/ChapterPortraits") != null, "Missing hero portraits");
             failures += Require(Resources.Load<Texture2D>("Art/Main") != null, "Main menu art is missing");
             failures += Require(Resources.Load<Texture2D>("Art/shop-sanctuary") != null, "Unique shop sanctuary art is missing");
             failures += Require(Resources.Load<AudioClip>("Audio/Main") != null, "Main music is missing");
@@ -41,7 +43,9 @@ namespace Darkfall.Editor
                      {
                          "sword", "Dagger", "Fireball", "enemy_hit", "enemy_die", "heroes_hit",
                          "Heroes_die", "explosion", "Dash", "Armor", "health_potion", "item_pickup",
-                         "Inventory_open", "Inventory_close"
+                         "Inventory_open", "Inventory_close", "BowRelease", "Coffer", "Coin", "Focus",
+                         "Impact", "Latch", "MimicSnap", "Press", "Rite", "Seal", "Spit", "StepMetal",
+                         "StepStoneA", "StepStoneB", "StepWet", "StoneGate", "Threat", "Ward"
                      })
                 failures += Require(Resources.Load<AudioClip>($"Audio/Fx/{effect}") != null,
                     $"Gameplay audio effect is missing: {effect}");
@@ -214,6 +218,14 @@ namespace Darkfall.Editor
             failures += Require(!handInventory.MoveBackpackToEquipment(1, (int)EquipmentSlot.OffHand, null) &&
                                 handInventory.Slots[1]?.id == "test_focus",
                 "Equipment hands: off-hand accepted an item while blocked by two-handed weapon");
+            var preview = new InventorySystem();
+            var sword = new ItemInstance { baseId = "sword", kind = ItemKind.Weapon, damage = 3 };
+            preview.Equipment[1] = sword;
+            preview.Equipment[3] = handInventory.Slots[1];
+            failures += Require(preview.PreviewEquip(handInventory.Equipment[1], null, out var slotIndex,
+                                    out var main, out var off) && slotIndex == 1 && main == sword &&
+                                off == handInventory.Slots[1] && preview.Equipment[1] == main && preview.Equipment[3] == off,
+                "Two-handed preview must include both items without equipping");
             var jewelryInventory = new InventorySystem();
             jewelryInventory.Slots[0] = new ItemInstance { id = "test_ring", baseId = "ring", name = "Test ring", kind = ItemKind.Ring };
             jewelryInventory.Slots[1] = new ItemInstance { id = "test_amulet", baseId = "amulet", name = "Test amulet", kind = ItemKind.Amulet };
@@ -261,24 +273,22 @@ namespace Darkfall.Editor
             var generatedStairFloors = 0;
             for (var seed = 0; seed < 100; seed++)
             {
-                var generatedDepth = 1 + seed % 25;
+                var generatedDepth = 1 + seed % 50;
                 var dungeon = DungeonGenerator.Generate(balance, generatedDepth, seed);
                 failures += Require(dungeon.Rooms.Count >= 2, $"Seed {seed}: insufficient rooms");
                 failures += Require(dungeon.GenerationInfo != null &&
                                     !string.IsNullOrEmpty(dungeon.GenerationInfo.strategy) &&
                                     dungeon.GenerationInfo.depth == generatedDepth,
                     $"Seed {seed}: generation diagnostics are missing");
-                if (generatedDepth < 10)
+                if (generatedDepth % 10 != 0)
                 {
-                    var shrineCount = 0;
-                    for (var roomIndex = 1; roomIndex < dungeon.Rooms.Count - 1; roomIndex++)
-                        if (dungeon.Rooms[roomIndex].theme == DungeonRoomTheme.Shrine) shrineCount++;
-                    failures += Require(shrineCount > 0,
-                        $"Seed {seed}: Ashen Catacombs have no authored chapel room");
+                    var pattern = DungeonSetPieceFitter.EncounterIndex(generatedDepth, seed);
                     failures += Require(dungeon.TryGetSetPiece(DungeonSetPieceKind.Entrance, out _) &&
-                                        dungeon.TryGetSetPiece(DungeonSetPieceKind.Portal, out _) &&
-                                        dungeon.TryGetSetPiece(DungeonSetPieceKind.Shrine, out _),
-                        $"Seed {seed}: required Ashen set pieces are missing");
+                                        dungeon.TryGetSetPiece(DungeonSetPieceKind.Portal, out _),
+                        $"Seed {seed}: transition set pieces are missing");
+                    failures += Require(dungeon.TryGetSetPiece(DungeonSetPieceKind.Shrine, out _) ==
+                                        DungeonSetPieceFitter.WantsShrine(pattern),
+                        $"Seed {seed}: wrong shrine for encounter deck");
                     var treasureVaults = 0;
                     var hasEliteArena = false;
                     var hasEventRoom = false;
@@ -297,12 +307,10 @@ namespace Darkfall.Editor
                             failures += Require(dungeon.Rooms[setPiece.RoomIndex].theme == DungeonRoomTheme.Ossuary,
                                 $"Seed {seed}: event encounter is not assigned to an Ossuary room");
                     }
-                    failures += Require(treasureVaults > 0,
-                        $"Seed {seed}: Ashen Catacombs have no gameplay treasure vault");
-                    failures += Require(hasEliteArena,
-                        $"Seed {seed}: Ashen Catacombs have no elite arena encounter");
-                    failures += Require(hasEventRoom,
-                        $"Seed {seed}: Ashen Catacombs have no ossuary event encounter");
+                    failures += Require(treasureVaults > 0, $"Seed {seed}: missing treasure vault");
+                    failures += Require(hasEliteArena == DungeonSetPieceFitter.WantsElite(pattern) &&
+                                        hasEventRoom == DungeonSetPieceFitter.WantsOssuary(pattern),
+                        $"Seed {seed}: wrong encounters for this floor");
                     for (var first = 0; first < dungeon.SetPieces.Count; first++)
                     for (var second = first + 1; second < dungeon.SetPieces.Count; second++)
                         failures += Require(!dungeon.SetPieces[first].Mask.Overlaps(dungeon.SetPieces[second].Mask),
@@ -322,7 +330,7 @@ namespace Darkfall.Editor
                             $"Seed {seed}: hazard overlaps a reserved feature outside its authored bridge crossing");
                     }
                     failures += Require(dungeon.MiniSets.Count > 0,
-                        $"Seed {seed}: Ashen Catacombs have no matched mini-sets");
+                        $"Seed {seed}: no matched mini-sets");
                     for (var first = 0; first < dungeon.MiniSets.Count; first++)
                     {
                         failures += Require(dungeon.MiniSets[first].Mask.width == 3 ||
@@ -467,8 +475,22 @@ namespace Darkfall.Editor
                                 $"Seed {seed}: stair surface contains a vertical snap at sample {sampleIndex}");
                             previousHeight = sampleHeight;
                         }
-                        var outsideLane = lowSide + tangent * .75f;
-                        var outsideHigh = highSide + tangent * .75f;
+                        for (var lane = 0; lane < feature.Width; lane++)
+                        {
+                            var offset = tangent * (lane + .5f - feature.Width * .5f);
+                            var from = feature.Position + offset - normal * .5f;
+                            for (var step = 1; step <= 20; step++)
+                            {
+                                var to = feature.Position + offset + normal * (step * .1f - .5f);
+                                failures += Require(dungeon.CanTraverse(from, to, .22f) &&
+                                                    dungeon.CanTraverse(to, from, .22f) &&
+                                                    Mathf.Abs(dungeon.SurfaceHeight(from) - dungeon.SurfaceHeight(to)) < .08f,
+                                    $"Seed {seed}: blocked or discontinuous stair lane {lane}");
+                                from = to;
+                            }
+                        }
+                        var outsideLane = lowSide + tangent * (feature.Width * .5f + .2f);
+                        var outsideHigh = highSide + tangent * (feature.Width * .5f + .2f);
                         failures += Require(!dungeon.CanTraverse(outsideLane, outsideHigh, .18f),
                             $"Seed {seed}: platform edge is climbable outside the stair miniset");
                     }
@@ -1084,7 +1106,7 @@ namespace Darkfall.Editor
                 {
                     var next = cell + direction;
                     if (next.x < 0 || next.y < 0 || next.x >= dungeon.Width || next.y >= dungeon.Height ||
-                        visited[next.x, next.y] || !dungeon.CanOccupy(dungeon.CellCenter(next), .22f)) continue;
+                        visited[next.x, next.y] || !dungeon.CanStepBetweenCells(cell, next)) continue;
                     visited[next.x, next.y] = true;
                     queue.Enqueue(next);
                 }
@@ -1162,6 +1184,50 @@ namespace Darkfall.Editor
                     $"Directional runtime selected the wrong authored side: {sheet}/{directionNames[direction]}/{motion}");
                 failures += Require(!flipX,
                     $"Authored hero direction must not be mirrored: {sheet}/{directionNames[direction]}/{motion}");
+            }
+
+            var uniqueSheets = new HashSet<string>();
+            foreach (var boss in LegacyCatalog.Data.bosses)
+            {
+                failures += Require(!string.IsNullOrEmpty(boss.sheet) && uniqueSheets.Add(boss.sheet),
+                    boss.type + " needs a distinct boss atlas");
+                var texture = Resources.Load<Texture2D>("Sprites/Directional/" + boss.sheet);
+                failures += Require(texture != null && texture.width == 1448 && texture.height == 1086,
+                    boss.type + " boss atlas dimensions changed");
+                foreach (var direction in directions)
+                {
+                    var idle = DirectionalSpriteAtlas.Get(boss.sheet, direction, CharacterMotion.Idle, 0);
+                    var attack = DirectionalSpriteAtlas.Get(boss.sheet, direction, CharacterMotion.Attack, .13f);
+                    failures += Require(idle != null && attack != null && idle != attack,
+                        boss.type + " missing idle or contact pose");
+                }
+            }
+
+            foreach (var enemy in LegacyCatalog.Data.enemies)
+                failures += Require(!string.IsNullOrEmpty(enemy.sheet) && uniqueSheets.Add(enemy.sheet),
+                    enemy.type + " needs its own directional artwork");
+            uniqueSheets.Add("enemy-mimic-v1");
+            uniqueSheets.Add("enemy-ritual-guardian-v1");
+            foreach (var sheet in uniqueSheets)
+            {
+                if (sheet.StartsWith("boss-")) continue;
+                var layout = FrameMetrics.Get(sheet);
+                var count = sheet.StartsWith("creature-") ? 12 : 32;
+                failures += Require(layout?.frames?.Length == count * 7, "Frame count changed for " + sheet);
+                if (layout?.frames?.Length != count * 7) continue;
+                var a = layout.frames;
+                for (var i = 0; i < a.Length; i += 7)
+                    failures += Require(a[i] >= 0 && a[i + 1] >= 0 && a[i + 2] > 0 && a[i + 3] > 0 &&
+                        a[i] + a[i + 2] <= layout.width && a[i + 1] + a[i + 3] <= layout.height &&
+                        a[i + 4] >= 0 && a[i + 4] <= a[i + 2] && a[i + 5] >= 0 &&
+                        a[i + 5] <= a[i + 3] && a[i + 6] > 0, $"Invalid sprite registration {sheet}/{i / 7}");
+                foreach (var direction in directions)
+                foreach (var motion in motions)
+                {
+                    var pose = DirectionalSpriteAtlas.Get(sheet, direction, motion, .15f, out var mirrored);
+                    failures += Require(pose != null && pose.pixelsPerUnit > 0 && mirrored == (direction == Vector2.left),
+                        $"Missing or misdirected {sheet} {direction} {motion}");
+                }
             }
 
             var enemyRight = DirectionalSpriteAtlas.Get("enemy-melee-v2", Vector2.right,

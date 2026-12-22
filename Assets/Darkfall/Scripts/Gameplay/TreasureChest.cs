@@ -98,31 +98,38 @@ namespace Darkfall.Gameplay
 
         public static void InteractNearest(PlayerController target)
         {
-            TreasureChest nearest = null;
-            var distance = InteractionReach;
-            foreach (var chest in Active)
-            {
-                if (chest == null) continue;
-                var current = Vector2.Distance(chest.transform.position, target.transform.position);
-                if (current < distance) { distance = current; nearest = chest; }
-            }
-            if (nearest != null) nearest.Open(true, false);
+            var chest = FindReachable(target, out _);
+            if (chest != null) chest.Open(true, false);
         }
 
         public static float DistanceToNearest(PlayerController target)
         {
-            if (target == null) return float.MaxValue;
-            var best = float.MaxValue;
+            FindReachable(target, out var distance);
+            return distance;
+        }
+
+        private static TreasureChest FindReachable(PlayerController target, out float distance)
+        {
+            distance = float.MaxValue;
+            var dungeon = GameManager.Instance?.Dungeon;
+            if (target == null || dungeon == null) return null;
+            TreasureChest nearest = null;
             foreach (var chest in Active)
-                if (chest != null)
-                    best = Mathf.Min(best,
-                        Vector2.Distance(chest.transform.position, target.transform.position));
-            return best;
+            {
+                if (chest == null || chest.player != target || !chest.isActiveAndEnabled ||
+                    chest.state != ChestState.Closed) continue;
+                var current = Vector2.Distance(chest.transform.position, target.transform.position);
+                if (current > InteractionReach || current >= distance ||
+                    !dungeon.HasLineOfSight(target.transform.position, chest.transform.position)) continue;
+                distance = current;
+                nearest = chest;
+            }
+            return nearest;
         }
 
         private bool Open(bool allowMimic, bool ignoreCombat)
         {
-            if (!ignoreCombat && EnemyController.FindNearest(transform.position, 150f / 32f) != null)
+            if (!ignoreCombat && EnemyController.FindNearest(player.transform.position, 150f / 32f) != null)
             {
                 GameManager.Instance.ShowMessage("Сундук нельзя открыть в бою");
                 return false;
@@ -140,6 +147,7 @@ namespace Darkfall.Gameplay
                 }
             }
             if (state != ChestState.Closed) return false;
+            GameManager.Instance.Audio.PlayEffect("Coffer", .76f);
             state = ChestState.Opening;
             animationRoutine = StartCoroutine(PlayOpeningThenShowInventory());
             return true;
@@ -167,6 +175,7 @@ namespace Darkfall.Gameplay
         public void OnInventoryClosed()
         {
             if (state != ChestState.Open) return;
+            GameManager.Instance.Audio.PlayEffect("Latch", .45f);
             state = ChestState.Closing;
             if (animationRoutine != null) StopCoroutine(animationRoutine);
             animationRoutine = StartCoroutine(PlayClosing());

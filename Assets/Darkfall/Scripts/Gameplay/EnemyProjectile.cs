@@ -15,49 +15,57 @@ namespace Darkfall.Gameplay
         private Color color;
         private ProjectileVisualStyle visualStyle;
         private float sourceElevation;
-        private bool elevationCaptured;
+        private bool fire, ice;
 
-        public static void Spawn(Vector2 position, Vector2 direction, float damage, float speed, Color color, Action onHit)
+        public static void Spawn(Vector2 position, Vector2 direction, float damage, float speed, Color color, Action onHit,
+            bool arrow = false, bool ice = false, bool fire = false)
         {
             var projectileObject = new GameObject("Enemy Projectile");
+            projectileObject.transform.SetParent(GameManager.Instance.LevelRoot, false);
             projectileObject.transform.position = position;
             var projectile = projectileObject.AddComponent<EnemyProjectile>();
+            projectile.sourceElevation = GameManager.Instance.Dungeon.SurfaceHeight(position);
             projectile.direction = direction.normalized;
             projectile.damage = damage;
             projectile.speed = speed;
             projectile.expiresAt = Time.time + 4f;
             projectile.onHit = onHit;
             projectile.color = color;
-            projectile.visualStyle = CombatVfx.ConfigureProjectile(projectileObject, direction, color, true, 29);
+            projectile.fire = fire;
+            projectile.ice = ice;
+            projectile.visualStyle = CombatVfx.ConfigureProjectile(projectileObject, direction, color, true, 29, arrow);
         }
 
         private void Update()
         {
             var game = GameManager.Instance;
             if (game == null || game.IsPaused || game.Dungeon == null) return;
-            if (!elevationCaptured)
+            if (Time.time >= expiresAt) { Finish(false); return; }
+            var travel = speed * Time.deltaTime;
+            var count = Mathf.CeilToInt(travel / .12f);
+            for (var i = 0; i < count; i++)
             {
-                sourceElevation = game.Dungeon.SurfaceHeight(transform.position);
-                elevationCaptured = true;
-            }
-            transform.position += (Vector3)(direction * speed * Time.deltaTime);
-            if (Mathf.Abs(game.Dungeon.SurfaceHeight(transform.position) - sourceElevation) > .30f)
-            {
+                var current = (Vector2)transform.position;
+                var next = current + direction * (travel / count);
+                if (!game.Dungeon.CanTraverse(current, next, .05f) ||
+                    Mathf.Abs(game.Dungeon.SurfaceHeight(next) - sourceElevation) > .30f)
+                {
+                    Finish(true);
+                    return;
+                }
+                transform.position = next;
+                var player = game.Player;
+                if (player == null || Vector2.Distance(transform.position, player.transform.position) >= .45f ||
+                    !game.Dungeon.HasLineOfSight(transform.position, player.transform.position)) continue;
+                var resistance = ice ? player.IceResistance : fire ? player.FireResistance : 0f;
+                if (player.TakeDamage(damage * (1f - resistance / 100f)))
+                {
+                    BattleFeedback.Burst(player.transform.position, color, 8);
+                    onHit?.Invoke();
+                }
                 Finish(true);
                 return;
             }
-            var player = game.Player;
-            if (player != null &&
-                game.Dungeon.SharesCombatElevation(transform.position, player.transform.position) &&
-                Vector2.Distance(transform.position, player.transform.position) < .45f)
-            {
-                player.TakeDamage(damage);
-                onHit?.Invoke();
-                Finish(true);
-                return;
-            }
-            if (!game.Dungeon.CanOccupy(transform.position, .05f)) Finish(true);
-            else if (Time.time >= expiresAt) Finish(false);
         }
 
         private void Finish(bool impact)

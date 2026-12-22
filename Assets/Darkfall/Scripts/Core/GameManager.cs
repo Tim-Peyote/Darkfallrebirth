@@ -14,6 +14,7 @@ namespace Darkfall.Core
         public GameBalance Balance { get; private set; }
         public DungeonData Dungeon { get; private set; }
         public PlayerController Player { get; private set; }
+        public ChapterLandmark Landmark { get; private set; }
         public AudioService Audio { get; private set; }
         public bool IsPaused { get; private set; } = true;
         public int Depth { get; private set; } = 1;
@@ -31,6 +32,10 @@ namespace Darkfall.Core
         public event Action<string> OverlayRequested;
 
         private DungeonView dungeonView;
+        private EnemyController floorGuardian;
+        private bool levelCompleted;
+        private readonly HashSet<Vector2Int> occupiedSpawns = new HashSet<Vector2Int>();
+        public bool GuardianAlive => floorGuardian != null && floorGuardian.Health > 0;
         private Transform levelRoot;
         private RuntimeUI runtimeUI;
         private int runSeed;
@@ -104,10 +109,19 @@ namespace Darkfall.Core
             if (Player == null || IsPaused) return;
             if (EnemyController.Count == 0 && ExitPortal.Active != null && !ExitPortal.Active.IsEmpowered)
                 OpenExitPortal();
-            if (GameInput.InteractPressed && !DungeonDoor.InteractNearest(Player) &&
-                !ExitPortal.InteractNearest(Player)) TreasureChest.InteractNearest(Player);
+            if (GameInput.InteractPressed)
+                Interact(Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+            if (IsPaused) return;
             var quickSlot = GameInput.QuickSlotPressed;
             if (quickSlot >= 0) Inventory.UseQuickSlot(quickSlot, Player);
+        }
+
+        public void Interact(bool alternate = false)
+        {
+            if (Player == null || IsPaused || Player.IsStunned || Player.Health <= 0) return;
+            if (!string.IsNullOrEmpty(DungeonDoor.HintNearest(Player))) DungeonDoor.InteractNearest(Player);
+            else if (ExitPortal.DistanceToNearest(Player) <= 1.45f) ExitPortal.InteractNearest(Player);
+            else if (Landmark == null || !Landmark.Activate(alternate)) TreasureChest.InteractNearest(Player);
         }
 
         private static void SetupCamera()
@@ -145,7 +159,8 @@ namespace Darkfall.Core
             shopPurchases.Clear();
             ShopOffers = Array.Empty<LegacyShopUpgrade>();
             shopOfferSold = Array.Empty<bool>();
-            runSeed = Environment.TickCount;
+            // Seed 73001 exercises all three encounter implementations on the smoke fixture.
+            runSeed = releaseSmokeActive ? 73001 - DungeonSetPieceFitter.SeedStep : Environment.TickCount;
             runStartedAt = Time.realtimeSinceStartup;
             BuildLevel(false);
             IsPaused = false;
@@ -160,13 +175,20 @@ namespace Darkfall.Core
         {
             float? carriedHealth = preservePlayerState && Player != null ? Player.Health : null;
             if (!preservePlayerState || runHero == null) runHero = HeroDefinition.Create(SelectedHero);
+            levelCompleted = false;
+            floorGuardian = null;
+            occupiedSpawns.Clear();
             ExitPortal.ResetRegistry();
             DungeonDoor.ResetRegistry();
-            if (levelRoot != null) Destroy(levelRoot.gameObject);
+            if (levelRoot != null)
+            {
+                levelRoot.gameObject.SetActive(false);
+                Destroy(levelRoot.gameObject);
+            }
             EnemyController.ClearRegistry();
             GameInput.Reset();
             levelRoot = new GameObject("Generated Level").transform;
-            Dungeon = DungeonGenerator.Generate(Balance, Depth, runSeed + Depth * 7919);
+            Dungeon = DungeonGenerator.Generate(Balance, Depth, unchecked(runSeed + Depth * DungeonSetPieceFitter.SeedStep));
             dungeonView = new GameObject("Dungeon").AddComponent<DungeonView>();
             dungeonView.transform.SetParent(levelRoot, false);
             dungeonView.Build(Dungeon, Depth);
@@ -180,6 +202,8 @@ namespace Darkfall.Core
             elevationVeil.transform.SetParent(levelRoot, false);
             elevationVeil.Initialize(Dungeon, Player.transform);
             DungeonDoor.SpawnRequiredKeys(Player, Dungeon);
+            Landmark = Dungeon.TryGetSetPiece(DungeonSetPieceKind.BiomeLandmark, out var landmark)
+                ? ChapterLandmark.Spawn(this, landmark.Anchor) : null;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (DeveloperGodMode) Player.SetDeveloperInvincible(true);
 #endif
@@ -196,11 +220,19 @@ namespace Darkfall.Core
             var isBossLevel = Depth % Balance.bossEveryLevels == 0;
             if (isBossLevel)
             {
-                SpawnEnemy(Dungeon.ExitCell, true);
+                // Keep the portal and silhouettes separate, with room for a retreating caster.
+                var entrance = Dungeon.ExitCell + Vector2Int.left * 4;
+                floorGuardian = SpawnEnemy(Dungeon.CanOccupy(Dungeon.CellCenter(entrance), 1f)
+                    ? entrance : Dungeon.ExitCell, true);
             }
             else
             {
                 var enemyBudget = EnemyBudgetForDepth(Balance, Depth);
+                // Later chapters have compact routes now. Keep the existing depth curve as a
+                // ceiling, with space to retreat even on the smallest late-game maps.
+                if (Depth > 10)
+                    enemyBudget = Mathf.Min(enemyBudget, Mathf.Max(Balance.baseEnemyCount,
+                        Dungeon.FloorCellCount / Mathf.Max(29, 42 - Depth / 3)));
                 if (Dungeon.TryGetSetPiece(DungeonSetPieceKind.EliteArena, out var eliteArena) && enemyBudget > 0)
                 {
                     var ritualTrap = SpawnRitualArenaTrap(eliteArena);
@@ -215,8 +247,10 @@ namespace Darkfall.Core
                 }
                 for (var i = 0; i < enemyBudget; i++)
                 {
-                    SpawnEnemy(PickSpawnCell(i), false);
+                    if (!TryPickSpawnCell(i, out var cell)) break;
+                    SpawnEnemy(cell, false);
                 }
+                DungeonDoor.LimitSealRequirements(occupiedSpawns);
                 var chestCount = Mathf.Clamp(1 + Depth / 4, 1, 4);
                 foreach (var setPiece in Dungeon.SetPieces)
                 {
@@ -230,7 +264,8 @@ namespace Darkfall.Core
                     chestCount = Mathf.Max(0, chestCount - 1);
                 }
                 for (var i = 0; i < chestCount; i++)
-                    TreasureChest.Spawn(Dungeon.CellCenter(PickSpawnCell(enemyBudget + i + 3)), Player);
+                    if (TryPickSpawnCell(enemyBudget + i + 3, out var rewardCell))
+                        TreasureChest.Spawn(Dungeon.CellCenter(rewardCell), Player);
             }
             var portalPosition = Dungeon.TryGetSetPiece(DungeonSetPieceKind.Portal, out var portalSetPiece)
                 ? portalSetPiece.Anchor
@@ -289,7 +324,7 @@ namespace Darkfall.Core
                 var point = setPiece.Anchor + offsets[i];
                 var cell = Vector2Int.FloorToInt(point);
                 if (!Dungeon.IsFloor(cell.x, cell.y) ||
-                    !Dungeon.CanOccupy(Dungeon.CellCenter(cell), .22f)) continue;
+                    !Dungeon.CanOccupy(Dungeon.CellCenter(cell), .22f) || !occupiedSpawns.Add(cell)) continue;
                 var enemy = SpawnEnemy(cell, false, setPiece.Kind);
                 if (setPiece.Kind == DungeonSetPieceKind.EliteArena)
                     enemy.OverrideDirectionalSheet("enemy-ritual-guardian-v1");
@@ -299,19 +334,31 @@ namespace Darkfall.Core
             return spawned;
         }
 
-        private Vector2Int PickSpawnCell(int index)
+        private bool TryPickSpawnCell(int index, out Vector2Int cell)
         {
-            var roomIndex = 1 + index % Mathf.Max(1, Dungeon.Rooms.Count - 1);
-            var room = Dungeon.Rooms[roomIndex];
-            for (var attempt = 0; attempt < 20; attempt++)
+            const DungeonCellSemantic reserved = DungeonCellSemantic.EventReserved |
+                DungeonCellSemantic.NoDecor | DungeonCellSemantic.Stair | DungeonCellSemantic.Door |
+                DungeonCellSemantic.Hazard | DungeonCellSemantic.Portal;
+            var count = Dungeon.Rooms.Count - 1;
+            for (var offset = 0; offset < count; offset++)
             {
-                var x = UnityEngine.Random.Range(room.bounds.xMin + 1, room.bounds.xMax - 1);
-                var y = UnityEngine.Random.Range(room.bounds.yMin + 1, room.bounds.yMax - 1);
-                var cell = new Vector2Int(x, y);
-                if (!Dungeon.HasSemantic(cell, DungeonCellSemantic.EventReserved) &&
-                    Dungeon.CanOccupy(Dungeon.CellCenter(cell), .22f)) return cell;
+                var bounds = Dungeon.Rooms[1 + (index + offset) % count].bounds;
+                var width = bounds.width - 2;
+                var slots = width * (bounds.height - 2);
+                if (slots <= 0 || width <= 0) continue;
+                var first = UnityEngine.Random.Range(0, slots);
+                for (var i = 0; i < slots; i++)
+                {
+                    var n = (first + i) % slots;
+                    cell = new Vector2Int(bounds.xMin + 1 + n % width, bounds.yMin + 1 + n / width);
+                    if ((Dungeon.SemanticsAt(cell) & reserved) != 0 || occupiedSpawns.Contains(cell) ||
+                        !Dungeon.CanOccupy(Dungeon.CellCenter(cell), .25f)) continue;
+                    occupiedSpawns.Add(cell);
+                    return true;
+                }
             }
-            return room.Center;
+            cell = default;
+            return false;
         }
 
         public static int EnemyBudgetForDepth(GameBalance balance, int depth)
@@ -409,6 +456,7 @@ namespace Darkfall.Core
             enemyObject.transform.position = position;
             enemyObject.AddComponent<EnemyController>().Initialize(Dungeon, Player, Depth, false, definition);
             CombatVfx.SpawnPulse(position, new Color(.72f, .18f, .055f), 1.4f, .3f);
+            Audio.PlayEffect("MimicSnap", .87f);
             ShowMessage("Сундук оказался мимиком!");
         }
 
@@ -416,23 +464,26 @@ namespace Darkfall.Core
         {
             SessionKills++;
             Save.totalKills++;
-            Audio.PlayEffect("enemy_die");
+            Audio.PlayAt("enemy_die", position, boss ? 1f : .65f);
             var goldChance = boss ? 1f : reward >= 30 ? .6f : .3f;
+            Vector2 DropPoint(Vector2 offset) =>
+                Dungeon.CanTraverse(position, position + offset, .09f) ? position + offset : position;
             if (UnityEngine.Random.value < goldChance)
-                Pickup.SpawnGold(position + Vector2.left * .25f, Player,
+                Pickup.SpawnGold(DropPoint(Vector2.left * .25f), Player,
                     Mathf.FloorToInt(reward * (1 + (Depth - 1) * .08f)));
             var lootChance = Depth <= 4 ? .15f : Depth <= 10 ? .20f : .25f;
             if (boss || UnityEngine.Random.value < lootChance)
-                Pickup.SpawnItem(position + Vector2.right * .25f, Player, InventorySystem.GenerateLoot(Depth));
-            if (EnemyController.Count <= 1) OpenExitPortal();
+                Pickup.SpawnItem(DropPoint(Vector2.right * .25f), Player, InventorySystem.GenerateLoot(Depth));
+            if (boss || EnemyController.Count == 0) OpenExitPortal();
             NotifyStatsChanged();
         }
 
         private void OpenExitPortal()
         {
-            if (ExitPortal.Active == null || ExitPortal.Active.IsEmpowered) return;
+            if (GuardianAlive || ExitPortal.Active == null || ExitPortal.Active.IsEmpowered) return;
             ExitPortal.Active.Empower();
-            OverlayRequested?.Invoke("Этаж зачищен — портал отмечен на карте");
+            OverlayRequested?.Invoke(EnemyController.Count == 0 ? "Этаж зачищен — портал отмечен на карте" :
+                "Страж повержен — портал открыт");
         }
 
         public void NextLevel()
@@ -442,10 +493,12 @@ namespace Darkfall.Core
 
         private void AdvanceLevel(bool persistProgress)
         {
+            if (!levelCompleted || GuardianAlive) return;
+            levelCompleted = false;
             Depth++;
             Save.bestDepth = Mathf.Max(Save.bestDepth, Depth);
             if (persistProgress) SaveService.Save(Save);
-            Audio.PlayEffect("item_pickup");
+            Audio.PlayEffect("Seal", .68f);
             if (Depth > 1 && (Depth - 1) % 3 == 0)
             {
                 PrepareShop();
@@ -460,7 +513,8 @@ namespace Darkfall.Core
 
         public bool CompleteLevel()
         {
-            if (Player == null || IsPaused) return false;
+            if (Player == null || IsPaused || GuardianAlive || levelCompleted) return false;
+            levelCompleted = true;
             IsPaused = true;
             blockingModal = true;
             Time.timeScale = 0;
@@ -517,11 +571,12 @@ namespace Darkfall.Core
             var count = PurchaseCount(upgrade.id);
             if (count >= upgrade.maxPurchases) return false;
             var price = ShopPrice(upgrade);
-            if (Gold < price) { ShowMessage("Недостаточно золота"); return false; }
+            if (Gold < price) { Audio.PlayEffect("Latch", .48f); ShowMessage("Недостаточно золота"); return false; }
             Gold -= price;
             shopPurchases[upgrade.id] = count + 1;
             shopOfferSold[offerIndex] = true;
             Player.ApplyShopUpgrade(upgrade);
+            Audio.PlayEffect("Coin", .95f);
             NotifyStatsChanged();
             return true;
         }
@@ -670,7 +725,11 @@ namespace Darkfall.Core
             IsPaused = true;
             blockingModal = true;
             Audio.SetPaused(false);
-            if (levelRoot != null) Destroy(levelRoot.gameObject);
+            if (levelRoot != null)
+            {
+                levelRoot.gameObject.SetActive(false);
+                Destroy(levelRoot.gameObject);
+            }
             Player = null;
             SaveService.Save(Save);
             Audio.PlayMusic("Main");
@@ -746,13 +805,42 @@ namespace Darkfall.Core
             Check(Gold == 0 && Inventory != null && Inventory.Count("potion") == 0,
                 "new run did not reset economy and inventory");
 
+            var startingHealth = Player.Health;
+            Player.AddBarrier(5f);
+            Check(!Player.TakeDamage(5f) && Player.Barrier == 0 && Player.Health == startingHealth,
+                "a fully absorbed hit should not apply damage or on-hit status");
+            Player.SetDeveloperInvincible(true);
+            Check(!Player.TakeDamage(1f) && Player.Health == startingHealth, "damage bypassed invincibility");
+            Player.SetDeveloperInvincible(false);
+            Check(Player.TakeDamage(1f) && !Player.TakeDamage(1f) && Player.Health == startingHealth - 1f,
+                "repeat damage bypassed recovery time");
+            Player.Heal(1f);
+
+            if (EnemyController.Count >= 2)
+            {
+                var enemies = EnemyController.Living;
+                var origin = (Vector2)Player.transform.position;
+                var nearPosition = enemies[0].transform.position;
+                var farPosition = enemies[1].transform.position;
+                enemies[0].transform.position = origin + Vector2.right * .85f;
+                enemies[1].transform.position = origin + Vector2.up * 1.1f;
+                var wall = Dungeon.AddDynamicObstacle(new Rect(origin.x + .37f, origin.y - .2f, .14f, .4f));
+                Check(EnemyController.FindNearest(origin, 1.25f) == enemies[1],
+                    "a nearer enemy behind a wall hid a visible target");
+                Dungeon.RemoveDynamicObstacle(wall);
+                Check(EnemyController.FindNearest(origin, 1.25f) == enemies[0],
+                    "nearest target did not change when the wall opened");
+                enemies[0].transform.position = nearPosition;
+                enemies[1].transform.position = farPosition;
+            }
+
             if (Player != null && ExitPortal.Active != null)
             {
-                ExitPortal.Active.Empower();
+                Check(!GuardianAlive && !ExitPortal.Active.IsEmpowered, "unexpected first floor portal state");
                 Player.transform.position = ExitPortal.Active.transform.position;
                 var exitInteraction = ExitPortal.InteractNearest(Player);
                 Check(exitInteraction,
-                    $"empowered floor exit could not be interacted with (paused={IsPaused}, modal={blockingModal})");
+                    $"ordinary early exit could not be interacted with (paused={IsPaused}, modal={blockingModal})");
                 Check(IsPaused && blockingModal,
                     $"floor exit did not open the completion state (interaction={exitInteraction}, paused={IsPaused}, modal={blockingModal})");
                 AdvanceLevel(false);
@@ -841,6 +929,11 @@ namespace Darkfall.Core
                 "first boss depth did not spawn exactly one boss");
             if (bossEnemies.Count == 1 && bossEnemies[0] != null)
             {
+                Player.transform.position = ExitPortal.Active.transform.position + Vector3.left;
+                Check(!ExitPortal.InteractNearest(Player) && !CompleteLevel(),
+                    "guardian must lock the portal while alive");
+                NextLevel();
+                Check(Depth == Balance.bossEveryLevels && !IsPaused, "guardian bypassed by NextLevel");
                 bossEnemies[0].TakeDamage(bossEnemies[0].MaxHealth + 1f);
                 yield return null;
                 Check(ExitPortal.Active != null && ExitPortal.Active.IsEmpowered,
@@ -857,6 +950,76 @@ namespace Darkfall.Core
                     "boss exit did not advance into the next biome");
             }
 
+            for (var chapter = 0; chapter < 5; chapter++)
+            for (var choice = 0; choice < 2; choice++)
+            {
+                Depth = chapter * 10 + 3;
+                BuildLevel(false);
+                yield return null;
+                Check(!Dungeon.ChannelsSafe && !Dungeon.MapSurveyed && !Player.Vampirism &&
+                    !Player.IsInvisible && Mathf.Approximately(Player.DamageMultiplier, 1f),
+                    $"chapter {chapter}: previous floor effects survived");
+                Check(Landmark != null && !Landmark.Spent, $"chapter {chapter}: missing landmark");
+                if (Landmark == null) continue;
+                Check(!Landmark.Activate(false), $"chapter {chapter}: landmark activated at a distance");
+                Player.transform.position = Landmark.transform.position;
+                var goldBefore = Gold;
+                if (chapter == 3) Player.ApplyDebuff(5f, speed: .5f);
+                var alt = choice == 1;
+                Check(Landmark.Activate(alt) && !Landmark.Activate(!alt),
+                    $"chapter {chapter}: landmark choice {choice} was not exclusive");
+                var applied = chapter switch
+                {
+                    0 => alt ? Gold > goldBefore : Player.Barrier > 0f,
+                    1 => alt ? Player.DamageMultiplier > 1f : Dungeon.ChannelsSafe,
+                    2 => alt ? Player.SpeedMultiplier > 1f : Dungeon.ChannelsSafe,
+                    3 => alt ? Player.Vampirism : Mathf.Approximately(Player.SpeedMultiplier, 1f),
+                    _ => alt ? Player.IsInvisible : Dungeon.MapSurveyed
+                };
+                Check(applied, $"chapter {chapter}: choice {choice} had no effect");
+                if (Dungeon.ChannelsSafe)
+                    foreach (var hazard in Dungeon.Hazards)
+                        Check(Dungeon.HazardDamageAt(Dungeon.CellCenter(hazard.Cell)) == 0,
+                            "inactive channel can still damage the hero");
+            }
+
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-darkfall-all-floors") >= 0)
+            {
+                var oldHero = SelectedHero;
+                var start = Time.realtimeSinceStartup;
+                for (var depth = 1; depth <= 50; depth++)
+                {
+                    Depth = depth;
+                    SelectedHero = depth % 3 == 0 ? HeroClass.Warrior :
+                        depth % 3 == 1 ? HeroClass.Mage : HeroClass.Rogue;
+                    BuildLevel(false);
+                    var currentRoot = LevelRoot;
+                    yield return null;
+                    Check(Player != null && Player.CurrentSprite != null && Player.Hero.heroClass == SelectedHero,
+                        $"depth {depth}: hero sprite or class failed to load");
+                    Check(ExitPortal.Active != null && ExitPortal.Active.transform.IsChildOf(currentRoot),
+                        $"depth {depth}: wrong portal owner");
+                    Check(EnemyController.Count > 0 && GuardianAlive == (depth % Balance.bossEveryLevels == 0),
+                        $"depth {depth}: population or guardian state is wrong");
+                    if (GuardianAlive)
+                        Check(Vector2.Distance(floorGuardian.transform.position, ExitPortal.Active.transform.position) >= 2f,
+                            $"depth {depth}: guardian covers the exit");
+                    var living = EnemyController.Living;
+                    for (var i = 0; i < living.Count; i++)
+                    {
+                        var actor = living[i];
+                        Check(actor != null && actor.transform.IsChildOf(currentRoot) &&
+                              actor.GetComponentInChildren<SpriteRenderer>()?.sprite != null,
+                            $"depth {depth}: stale enemy or missing artwork");
+                    }
+                    GameInput.TouchAbilityRequested = true;
+                    yield return null;
+                    Check(Player.AbilityCooldownRemaining > 0, $"depth {depth}: class ability failed");
+                }
+                SelectedHero = oldHero;
+                Debug.Log($"DARKFALL_FLOORS: instantiated 50 levels, three classes, five arenas in {Time.realtimeSinceStartup - start:F1}s");
+            }
+
             Save.topRecords.Clear();
             FinishRun(false);
             Check(IsPaused && blockingModal && Save.topRecords.Count == 1,
@@ -868,7 +1031,7 @@ namespace Darkfall.Core
 
             Application.logMessageReceived -= CaptureRuntimeFailure;
             if (failures.Count == 0)
-                Debug.Log("DARKFALL_RELEASE_SMOKE_PASS: start, ritual arena, ossuary event, chest, descent, sanctuary, shop, mimic, boss, biome transition, death and restart");
+                Debug.Log("DARKFALL_RELEASE_SMOKE_PASS: start, barrier, recovery, ritual arena, ossuary event, chest, descent, sanctuary, shop, mimic, boss lock, line of sight, biome transition, ten landmark choices, death and restart");
             else
                 foreach (var failure in failures) Debug.LogError("DARKFALL_RELEASE_SMOKE_FAIL: " + failure);
 

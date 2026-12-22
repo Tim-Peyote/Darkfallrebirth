@@ -14,6 +14,15 @@ namespace Darkfall.Gameplay
         private float damage;
         private float speed;
         private float nextAttack;
+        private float walkTime;
+        private float contactAt;
+        private bool windingUp;
+        private bool attackingPlayer;
+        private EnemyController strikeTarget;
+        private string pendingAbility;
+        private GameObject warning;
+        private Vector2 telegraphedPoint;
+        private Vector2 telegraphedDirection;
         private bool boss;
         private SpriteRenderer spriteRenderer;
         private LegacyEnemy definition;
@@ -39,6 +48,7 @@ namespace Darkfall.Gameplay
         private float hitAnimationUntil;
         private string directionalSheet;
         private float alertedUntil;
+        private Vector2 lastSeenPlayer;
         private Vector2 homePosition;
         private Vector2 idleTarget;
         private float nextIdleDecision;
@@ -48,6 +58,7 @@ namespace Darkfall.Gameplay
         private float visualScale;
 
         public static int Count => Active.Count;
+        public static IReadOnlyList<EnemyController> Living => Active;
         public bool IsBoss => boss;
         public float Health => health;
         public float MaxHealth => maxHealth;
@@ -96,10 +107,8 @@ namespace Darkfall.Gameplay
             ranged = definition.projectileSpeed > 0 || definition.hasBow;
             gameObject.name = definition.type;
             var lowerType = definition.type.ToLowerInvariant();
-            // Only genuinely magical ranged attacks use the existing fireball sample. The project
-            // currently has no authored bow-release or poison-spit clip; substituting a two-second
-            // spell sound made archers and spitters produce the same layered magical barrage.
-            attackEffect = definition.hasBow || lowerType.Contains("spitter") ? null : ranged ? "Fireball" :
+            attackEffect = definition.hasBow ? "BowRelease" : lowerType.Contains("spitter") ? "Spit" :
+                ranged ? "Fireball" :
                 lowerType.Contains("skeleton") || lowerType.Contains("warden") || lowerType.Contains("knight")
                     ? "sword" : "Dagger";
             directionalSheet = !string.IsNullOrEmpty(definition.sheet) ? definition.sheet :
@@ -114,13 +123,14 @@ namespace Darkfall.Gameplay
             spriteRenderer = visual.gameObject.AddComponent<SpriteRenderer>();
             spriteRenderer.sprite = DirectionalSpriteAtlas.Get(directionalSheet, Vector2.down, CharacterMotion.Idle, 0f)
                                     ?? GameSpriteAtlas.Enemy(definition.type);
-            spriteRenderer.color = boss ? new Color(1f, 0.42f, 0.42f) : ParseColor(definition.color);
+            spriteRenderer.color = Color.white;
             spriteRenderer.sortingOrder = 15;
             DarkfallRenderMaterials.MakeLit(spriteRenderer);
             // Initialize and animate with one stable scale. The previous setup spawned at
             // 1.25/2.1 and silently snapped to 1.0/1.55 on the first LateUpdate.
             visualScale = boss ? 1.55f : 1f;
             visual.localScale = Vector3.one * visualScale;
+            CombatVfx.AttachFootShadow(visual, boss ? 1.32f : .94f);
             visual.gameObject.AddComponent<IsoVisual>().Initialize(transform, 0f, boss ? 1010 : 1000);
             gameObject.AddComponent<CircleCollider2D>().radius = 0.46f;
             Active.Add(this);
@@ -139,8 +149,18 @@ namespace Darkfall.Gameplay
         private void Update()
         {
             var manager = GameManager.Instance;
-            if (player == null || dungeon == null || definition == null || manager == null || manager.IsPaused || player.IsInvisible) return;
-            if (Time.time < stunnedUntil) return;
+            if (health <= 0 || player == null || dungeon == null || definition == null || manager == null || manager.IsPaused) return;
+            if (Time.time < stunnedUntil || player.IsInvisible || player.Health <= 0)
+            {
+                CancelAttack();
+                return;
+            }
+            if (windingUp)
+            {
+                if (Time.time >= contactAt) ResolveAttack();
+                return;
+            }
+            if (Time.time < attackAnimationUntil) return;
             var toPlayer = (Vector2)(player.transform.position - transform.position);
             var distance = toPlayer.magnitude;
             var sightRange = boss ? 13f : ranged ? 10f : 8f;
@@ -158,6 +178,7 @@ namespace Darkfall.Gameplay
                              dungeon.HasLineOfSight(transform.position, player.transform.position);
             if (seesPlayer)
             {
+                lastSeenPlayer = player.transform.position;
                 alertedUntil = Time.time + 1.5f;
                 if (toPlayer.sqrMagnitude > .001f) facingDirection = toPlayer.normalized;
             }
@@ -166,7 +187,11 @@ namespace Darkfall.Gameplay
                 UpdateIdleBehavior();
                 return;
             }
-            if (boss && seesPlayer) UpdateBossPhaseAndAbilities();
+            if (boss && seesPlayer)
+            {
+                UpdateBossPhaseAndAbilities();
+                if (windingUp) return;
+            }
 
             if (definition.canTeleport && seesPlayer && Time.time >= nextTeleportCheck)
             {
@@ -174,7 +199,17 @@ namespace Darkfall.Gameplay
                 if (Random.value < definition.teleportChance)
                 {
                     var destination = (Vector2)player.transform.position + Random.insideUnitCircle.normalized * Random.Range(2f, 4f);
-                    if (dungeon.CanOccupy(destination)) transform.position = destination;
+                    if (dungeon.CanOccupy(destination, boss ? .93f : .3f) &&
+                        dungeon.HasLineOfSight(destination, player.transform.position))
+                    {
+                        var origin = transform.position;
+                        transform.position = destination;
+                        CombatVfx.SpawnAfterimage(origin, spriteRenderer.sprite, new Color(.56f, .29f, .86f, .7f),
+                            facingDirection, spriteRenderer.flipX, visualScale);
+                        BattleFeedback.Burst(destination, new Color(.45f, .18f, .8f), 12, true);
+                        manager.Audio.PlayAt("Seal", destination, .48f);
+                        return;
+                    }
                 }
             }
             if (Time.time < chaoticUntil)
@@ -192,27 +227,134 @@ namespace Darkfall.Gameplay
                 if (dungeon.CanTraverse(transform.position, nextAway)) transform.position = nextAway;
                 return;
             }
-            var preferredRange = Mathf.Max(2.2f, attackRange * .72f);
-            if (ranged && distance < preferredRange)
+            if (!seesPlayer)
             {
-                var next = (Vector2)transform.position - toPlayer.normalized * speed * Time.deltaTime;
-                if (dungeon.CanTraverse(transform.position, next)) transform.position = next;
+                var lastOffset = lastSeenPlayer - (Vector2)transform.position;
+                if (lastOffset.sqrMagnitude > .08f) MoveInCombat(lastOffset.normalized);
+                else alertedUntil = 0;
+                return;
             }
+
+            // Apply the same cooldown in a corner. Backing away must not prevent a shot.
+            if (distance <= attackRange && Time.time >= nextAttack)
+            {
+                BeginAttack(null);
+                return;
+            }
+            if (ranged && distance < Mathf.Max(2.2f, attackRange * .72f))
+                MoveInCombat(-toPlayer.normalized);
             else if (distance > attackRange)
+                MoveInCombat(toPlayer.normalized);
+        }
+
+        private void MoveInCombat(Vector2 direction)
+        {
+            var origin = (Vector2)transform.position;
+            var radius = boss ? .85f : .3f;
+            // Small lateral detours prevent melee packs from collapsing into a single silhouette.
+            var steer = Vector2.zero;
+            if (!boss)
             {
-                var next = (Vector2)transform.position + toPlayer.normalized * speed * Time.deltaTime;
-                if (dungeon.CanTraverse(transform.position, next)) transform.position = next;
-            }
-            else if (seesPlayer && Time.time >= nextAttack)
-            {
-                nextAttack = Time.time + (boss ? 0.85f : 1.15f);
-                attackAnimationUntil = Time.time + .28f;
-                PlayAttackEffect();
-                if (ranged)
-                    EnemyProjectile.Spawn(transform.position, toPlayer.normalized, damage, projectileSpeed, ParseColor(definition.color), ApplyOnHitEffect);
-                else
+                for (var i = 0; i < Active.Count; i++)
                 {
-                    player.TakeDamage(damage);
+                    var other = Active[i];
+                    if (other == null || other == this) continue;
+                    var separation = origin - (Vector2)other.transform.position;
+                    var spacing = other.boss ? 1.08f : .78f;
+                    if (separation.sqrMagnitude >= spacing * spacing) continue;
+                    var side = Vector2.Perpendicular(direction);
+                    var offset = Vector2.Dot(side, separation);
+                    var sign = Mathf.Abs(offset) > .015f ? Mathf.Sign(offset) :
+                        GetInstanceID() < other.GetInstanceID() ? -1f : 1f;
+                    steer += side * sign * (1f - separation.magnitude / spacing);
+                }
+            }
+            var delta = (direction + Vector2.ClampMagnitude(steer * 1.6f, .86f)).normalized *
+                Mathf.Min(.24f, speed * Time.deltaTime);
+            var next = origin + delta;
+            if (dungeon.CanTraverse(origin, next, radius))
+            {
+                transform.position = next;
+                return;
+            }
+            // Slide along the free axis at a pillar instead of walking into the same corner.
+            var x = origin + Vector2.right * delta.x;
+            var y = origin + Vector2.up * delta.y;
+            if (Mathf.Abs(delta.x) > .0001f && dungeon.CanTraverse(origin, x, radius)) transform.position = x;
+            else if (Mathf.Abs(delta.y) > .0001f && dungeon.CanTraverse(origin, y, radius)) transform.position = y;
+        }
+
+        private void BeginAttack(EnemyController other, string ability = null)
+        {
+            strikeTarget = other;
+            attackingPlayer = other == null;
+            pendingAbility = ability;
+            windingUp = true;
+            var windup = ability != null ? .48f : boss ? .22f :
+                directionalSheet == "enemy-ranged-v2" ? .14f : .093f;
+            contactAt = Time.time + windup;
+            attackAnimationUntil = contactAt + .18f;
+            nextAttack = Time.time + (boss ? .85f : 1.15f);
+            if (ability == null) return;
+            GameManager.Instance.Audio.PlayAt("Threat", transform.position, .88f);
+            var position = (Vector2)transform.position;
+            telegraphedDirection = ((Vector2)player.transform.position - position).normalized;
+            if (telegraphedDirection.sqrMagnitude < .01f) telegraphedDirection = facingDirection;
+            telegraphedPoint = position;
+            if (ability == "charge")
+            {
+                for (var i = 0; i < 15; i++)
+                {
+                    var next = telegraphedPoint + telegraphedDirection * .25f;
+                    if (!dungeon.CanTraverse(telegraphedPoint, next, .85f)) break;
+                    telegraphedPoint = next;
+                }
+            }
+            if (ability == "curse") telegraphedPoint = player.transform.position;
+            var radius = ability == "stomp" ? 100f / 32f : ability == "firebreath" ? 7f :
+                ability == "charge" || ability == "curse" ? 1.2f : 1.4f;
+            var halfAngle = ability == "firebreath" ? (bossPhase == 3 ? .48f : .32f) : 0f;
+            warning = CombatVfx.SpawnPulse(telegraphedPoint, new Color(1f, .32f, .07f, .9f),
+                radius, windup, true, telegraphedDirection, halfAngle);
+        }
+
+        private void CancelAttack()
+        {
+            if (warning != null) Destroy(warning);
+            warning = null;
+            windingUp = false;
+            strikeTarget = null;
+            pendingAbility = null;
+            attackAnimationUntil = 0f;
+        }
+
+        private void ResolveAttack()
+        {
+            windingUp = false;
+            var other = strikeTarget;
+            strikeTarget = null;
+            var ability = pendingAbility;
+            pendingAbility = null;
+            if (!attackingPlayer && (other == null || other.Health <= 0)) return;
+            var target = attackingPlayer ? player.transform.position : other.transform.position;
+            if (!dungeon.HasLineOfSight(transform.position, target)) return;
+            if (ability != null)
+            {
+                UseBossAbility(ability);
+                return;
+            }
+            var delta = (Vector2)(target - transform.position);
+            if (delta.sqrMagnitude > attackRange * attackRange) return;
+            PlayAttackEffect();
+            if (!attackingPlayer) other.TakeDamage(damage);
+            else if (ranged)
+                EnemyProjectile.Spawn(transform.position, delta.normalized, damage, projectileSpeed,
+                    ParseColor(definition.color), ApplyOnHitEffect, definition.hasBow, definition.canFreeze);
+            else
+            {
+                if (player.TakeDamage(damage))
+                {
+                    BattleFeedback.Strike(transform.position, player.transform.position, boss, true);
                     ApplyOnHitEffect();
                 }
             }
@@ -284,11 +426,15 @@ namespace Darkfall.Gameplay
         private void Animate(Vector2 movement)
         {
             if (visual == null) return;
-            var motion = Time.time < hitAnimationUntil ? CharacterMotion.Hit :
-                Time.time < attackAnimationUntil ? CharacterMotion.Attack :
+            if (movement.sqrMagnitude < 1f)
+                walkTime = Mathf.Repeat(walkTime + movement.magnitude / 2.6f, .5f);
+            var motion = Time.time < attackAnimationUntil ? CharacterMotion.Attack :
+                Time.time < hitAnimationUntil ? CharacterMotion.Hit :
                 movement.sqrMagnitude > .00001f ? CharacterMotion.Walk : CharacterMotion.Idle;
-            var animationTime = motion == CharacterMotion.Hit ? Time.time - (hitAnimationUntil - .2f) :
-                motion == CharacterMotion.Attack ? Time.time - (attackAnimationUntil - .28f) : Time.time;
+            var animationTime = motion == CharacterMotion.Hit ? Mathf.Max(0, Time.time - (hitAnimationUntil - .2f)) :
+                motion == CharacterMotion.Attack ? windingUp ? 0f :
+                    (directionalSheet == "enemy-ranged-v2" ? .14f : .093f) + Time.time - contactAt :
+                motion == CharacterMotion.Walk ? walkTime : Time.time;
             // Movement follows the direction the body actually travelled. Attack and hit reactions
             // stay locked to the target, so an enemy cannot moonwalk or react with its back turned.
             var animationFacing = motion == CharacterMotion.Walk && movement.sqrMagnitude > .00001f
@@ -302,27 +448,49 @@ namespace Darkfall.Gameplay
             {
                 spriteRenderer.sprite = directional;
                 spriteRenderer.flipX = flipX;
-                spriteRenderer.color = boss ? new Color(1f, .72f, .72f) : Color.white;
+                spriteRenderer.color = Time.time < hitAnimationUntil ? new Color(1f, .52f, .42f) :
+                    windingUp ? new Color(1f, .72f, .53f) : new Color(.93f, .94f, .97f);
                 visual.localScale = Vector3.one * visualScale;
-                visual.localPosition = Vector3.zero;
-                visual.localRotation = Quaternion.identity;
+                // Keep the pivot on the ground. Compact sheets have no dedicated hurt row.
+                // Angle the body away from the contact, then settle before returning to idle.
+                var lean = 0f;
+                if (boss || directionalSheet.StartsWith("creature-", System.StringComparison.Ordinal))
+                {
+                    var side = Mathf.Sign(IsoWorld.ProjectDirection(facingDirection).x);
+                    if (motion == CharacterMotion.Hit)
+                    {
+                        var recovery = Mathf.Clamp01(animationTime / .2f);
+                        lean = side * (boss ? 2f : 5f) * Mathf.Sin(Mathf.PI * Mathf.Sqrt(recovery));
+                    }
+                    else if (motion == CharacterMotion.Attack && windingUp)
+                    {
+                        var anticipation = 1f - Mathf.Clamp01((contactAt - Time.time) /
+                            (pendingAbility != null ? .48f : boss ? .22f : .093f));
+                        lean = side * anticipation * (boss ? 2.4f : 3.8f);
+                    }
+                }
+                visual.localRotation = Quaternion.Euler(0, 0, lean);
                 return;
             }
             var frequency = boss ? 3.5f : 7f;
-            visual.localPosition = new Vector3(0, Mathf.Sin(Time.time * frequency + GetInstanceID()) * .035f, 0);
             visual.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(Time.time * frequency) * (boss ? 1.2f : 2f));
             if (spriteRenderer != null) spriteRenderer.flipX = facingDirection.x < 0;
         }
 
-        public void TakeDamage(float amount)
+        public bool TakeDamage(float amount)
         {
+            if (health <= 0 || amount <= 0) return false;
             if (definition != null && definition.canReflect && Random.value < definition.reflectChance)
             {
                 if (player != null) player.TakeDamage(amount * 0.5f);
-                return;
+                CombatVfx.SpawnPulse(transform.position, new Color(.53f, .74f, 1f), .83f, .25f);
+                GameManager.Instance.Audio.PlayAt("Ward", transform.position, .57f);
+                return false;
             }
-            health -= amount;
+            var applied = Mathf.Min(amount, health);
+            health -= applied;
             alertedUntil = Time.time + 5f;
+            if (player != null) lastSeenPlayer = player.transform.position;
             if (player != null)
             {
                 var attackerDirection = (Vector2)(player.transform.position - transform.position);
@@ -330,23 +498,21 @@ namespace Darkfall.Gameplay
             }
             hitAnimationUntil = Time.time + .2f;
             if (GameManager.Instance.Player != null && GameManager.Instance.Player.Vampirism)
-                GameManager.Instance.Player.Heal(amount * 0.5f);
+                GameManager.Instance.Player.Heal(applied * 0.5f);
             if (health > 0)
             {
-                StartCoroutine(HitFlash());
-                GameManager.Instance.Audio.PlayEffect("enemy_hit");
-                return;
+                GameManager.Instance.Audio.PlayAt("enemy_hit", transform.position, .67f);
+                return true;
             }
+            CancelAttack();
+            Active.Remove(this);
+            BattleFeedback.Burst(transform.position, boss ? new Color(1f, .42f, .12f) :
+                new Color(.64f, .14f, .07f), boss ? 46 : 14, true);
+            CombatVfx.SpawnAfterimage(transform.position, spriteRenderer.sprite,
+                new Color(.49f, .25f, .2f, .66f), facingDirection, spriteRenderer.flipX, visualScale);
             GameManager.Instance.EnemyDefeated(transform.position, boss, reward);
             Destroy(gameObject);
-        }
-
-        private System.Collections.IEnumerator HitFlash()
-        {
-            var color = spriteRenderer.color;
-            spriteRenderer.color = Color.white;
-            yield return new WaitForSeconds(0.06f);
-            if (spriteRenderer != null) spriteRenderer.color = color;
+            return true;
         }
 
         public static EnemyController FindNearest(Vector2 point, float range)
@@ -356,11 +522,11 @@ namespace Darkfall.Gameplay
             var dungeon = GameManager.Instance?.Dungeon;
             for (var i = 0; i < Active.Count; i++)
             {
-                if (Active[i] == null) continue;
-                if (dungeon != null && !dungeon.SharesCombatElevation(point, Active[i].transform.position))
-                    continue;
-                var distance = ((Vector2)Active[i].transform.position - point).sqrMagnitude;
-                if (distance >= best) continue;
+                var candidate = Active[i];
+                if (candidate == null || candidate.health <= 0 || !candidate.isActiveAndEnabled) continue;
+                var position = (Vector2)candidate.transform.position;
+                var distance = (position - point).sqrMagnitude;
+                if (distance > best || (dungeon != null && !dungeon.HasLineOfSight(point, position))) continue;
                 best = distance;
                 result = Active[i];
             }
@@ -377,11 +543,13 @@ namespace Darkfall.Gameplay
         }
         public void ApplyStun(float duration)
         {
+            CancelAttack();
             stunnedUntil = Mathf.Max(stunnedUntil, Time.time + duration);
             CombatVfx.SpawnStatus(transform, StatusVisualStyle.Stun, duration, 1.05f);
         }
         public void ApplyFear(float duration)
         {
+            CancelAttack();
             afraidUntil = Mathf.Max(afraidUntil, Time.time + duration);
             CombatVfx.SpawnStatus(transform, StatusVisualStyle.Fear, duration, 1f);
         }
@@ -423,17 +591,14 @@ namespace Darkfall.Gameplay
             }
             else if (Time.time >= nextAttack)
             {
-                nextAttack = Time.time + 1.15f;
-                attackAnimationUntil = Time.time + .28f;
-                PlayAttackEffect();
-                other.TakeDamage(damage);
+                BeginAttack(other);
             }
         }
 
         private void PlayAttackEffect()
         {
             var audio = GameManager.Instance?.Audio;
-            if (audio != null) audio.PlayEffect(attackEffect);
+            if (audio != null) audio.PlayAt(attackEffect, transform.position, .76f);
         }
 
         private static EnemyController FindNearestOther(EnemyController source, float range)
@@ -474,40 +639,33 @@ namespace Darkfall.Gameplay
                 speed = baseSpeed * (phase == 3 ? 1.6f : 1.3f);
                 damage = baseDamage * (phase == 3 ? 1.4f : 1.2f);
                 GameManager.Instance.ShowMessage($"{DisplayName}: фаза {phase}");
-                StartCoroutine(HitFlash());
+                BattleFeedback.Burst(transform.position, new Color(1f, .26f, .07f), 25, true);
             }
             if (Time.time < abilityReadyAt || definition?.abilities == null || definition.abilities.Length == 0) return;
             abilityReadyAt = Time.time + (bossPhase == 3 ? 2f : bossPhase == 2 ? 3.5f : 5f);
             var ability = definition.abilities[abilityIndex++ % definition.abilities.Length];
-            UseBossAbility(ability);
+            BeginAttack(null, ability);
         }
 
         private void UseBossAbility(string ability)
         {
-            attackAnimationUntil = Time.time + .28f;
             var audio = GameManager.Instance?.Audio;
-            // Do not label every boss action as an explosion. Summon, teleport and curse need
-            // their own authored clips; until those exist their VFX remain intentionally clean.
             var abilityEffect = ability == "charge" ? "Dash" :
-                ability == "firebreath" ? "Fireball" : ability == "stomp" ? "explosion" : null;
-            if (audio != null && abilityEffect != null) audio.PlayEffect(abilityEffect);
+                ability == "firebreath" ? "Fireball" : ability == "stomp" ? "explosion" :
+                ability == "teleport" ? "Seal" : "Rite";
+            if (audio != null) audio.PlayAt(abilityEffect, transform.position, .83f);
             var toPlayer = (Vector2)(player.transform.position - transform.position);
             switch (ability)
             {
                 case "charge":
-                    var destination = (Vector2)transform.position;
-                    var chargeOrigin = destination;
-                    for (var i = 0; i < 15; i++)
-                    {
-                        var next = destination + toPlayer.normalized * .25f;
-                        if (!dungeon.CanTraverse(destination, next)) break;
-                        destination = next;
-                    }
+                    var chargeOrigin = (Vector2)transform.position;
+                    var destination = telegraphedPoint;
                     transform.position = destination;
                     CombatVfx.SpawnAfterimage(chargeOrigin, spriteRenderer.sprite,
-                        new Color(.75f, .12f, .08f, .7f), facingDirection);
+                        new Color(.75f, .12f, .08f, .7f), facingDirection, spriteRenderer.flipX, visualScale);
                     CombatVfx.SpawnPulse(destination, new Color(.85f, .16f, .08f), 1.5f, .3f);
-                    if (Vector2.Distance(transform.position, player.transform.position) < 1.2f) player.TakeDamage(60);
+                    if (Vector2.Distance(transform.position, player.transform.position) < 1.2f &&
+                        dungeon.HasLineOfSight(transform.position, player.transform.position)) player.TakeDamage(60);
                     break;
                 case "summon":
                     CombatVfx.SpawnPulse(transform.position, new Color(.55f, .2f, .78f), 2.2f, .5f);
@@ -520,12 +678,13 @@ namespace Darkfall.Gameplay
                     break;
                 case "firebreath":
                     var shots = bossPhase == 3 ? 7 : 5;
-                    var baseAngle = Mathf.Atan2(toPlayer.y, toPlayer.x);
+                    var baseAngle = Mathf.Atan2(telegraphedDirection.y, telegraphedDirection.x);
                     for (var i = 0; i < shots; i++)
                     {
                         var offset = (i - (shots - 1) * .5f) * .16f;
                         var direction = new Vector2(Mathf.Cos(baseAngle + offset), Mathf.Sin(baseAngle + offset));
-                        EnemyProjectile.Spawn(transform.position, direction, 35, 9.4f, new Color(1f, .28f, .04f), null);
+                        EnemyProjectile.Spawn(transform.position, direction, 35, 9.4f,
+                            new Color(1f, .28f, .04f), null, fire: true);
                     }
                     break;
                 case "stomp":
@@ -538,15 +697,18 @@ namespace Darkfall.Gameplay
                     {
                         var offset = Random.insideUnitCircle * Random.Range(2f, 6f);
                         var point = (Vector2)player.transform.position + offset;
-                        if (!dungeon.CanOccupy(point)) continue;
+                        if (!dungeon.CanOccupy(point, .93f) || !dungeon.HasLineOfSight(point, player.transform.position) ||
+                            Vector2.Distance(point, player.transform.position) < 1.8f) continue;
                         transform.position = point;
                         break;
                     }
                     CombatVfx.SpawnAfterimage(teleportOrigin, spriteRenderer.sprite,
-                        new Color(.35f, .18f, .78f, .7f), facingDirection);
+                        new Color(.35f, .18f, .78f, .7f), facingDirection, spriteRenderer.flipX, visualScale);
                     CombatVfx.SpawnPulse(transform.position, new Color(.55f, .25f, .9f), 1.4f, .34f);
                     break;
                 case "curse":
+                    if (player.IsInvulnerable || player.DeveloperInvincible ||
+                        Vector2.Distance(player.transform.position, telegraphedPoint) > 1.2f) break;
                     CombatVfx.SpawnAura(player.transform, new Color(.7f, .08f, .55f), 5f, .92f);
                     player.ApplyDebuff(5, damage: .8f, speed: .7f, defense: .8f);
                     break;

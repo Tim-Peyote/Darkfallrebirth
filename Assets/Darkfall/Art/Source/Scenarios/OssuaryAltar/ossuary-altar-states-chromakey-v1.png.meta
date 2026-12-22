@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      ossuary-altar-states-chromakey-v1_0: 3175045340267840273
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

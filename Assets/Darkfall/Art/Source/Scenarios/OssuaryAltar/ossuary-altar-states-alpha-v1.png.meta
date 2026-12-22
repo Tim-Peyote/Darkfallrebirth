@@ -210,7 +210,10 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      ossuary-altar-states-alpha-v1_0: 3479758013573735125
+      ossuary-altar-states-alpha-v1_1: -7668437756685694233
+      ossuary-altar-states-alpha-v1_2: 9189254171568601466
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

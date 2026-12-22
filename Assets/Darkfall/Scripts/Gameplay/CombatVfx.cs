@@ -14,15 +14,26 @@ namespace Darkfall.Gameplay
         private static readonly Dictionary<string, Sprite[]> Frames = new Dictionary<string, Sprite[]>();
         private static Material lineMaterial;
 
+        public static void AttachFootShadow(Transform visual, float size)
+        {
+            var shadow = new GameObject("Contact Shadow");
+            shadow.transform.SetParent(visual, false);
+            shadow.transform.localScale = new Vector3(.43f, .19f, 1) * size;
+            var renderer = shadow.AddComponent<SpriteRenderer>();
+            renderer.sprite = RuntimeAssets.Glow;
+            renderer.color = new Color(.008f, .009f, .015f, .9f);
+            renderer.sortingOrder = -2;
+            DarkfallRenderMaterials.MakeEmissive(renderer);
+        }
+
         public static ProjectileVisualStyle ConfigureProjectile(GameObject root, Vector2 direction, Color tint,
-            bool hostile, int sortingOrder)
+            bool hostile, int sortingOrder, bool arrow = false)
         {
             var style = hostile
                 ? (tint.g > tint.r * .9f || tint.b > tint.r * 1.15f ? ProjectileVisualStyle.Shard : ProjectileVisualStyle.Cursed)
                 : ProjectileVisualStyle.Arcane;
             var visual = new GameObject("Animated Projectile Visual");
             visual.transform.SetParent(root.transform, false);
-            visual.AddComponent<IsoVisual>().Initialize(root.transform, .18f, 1040);
             visual.transform.localScale = Vector3.one * (style == ProjectileVisualStyle.Arcane ? .58f : .68f);
             if (style != ProjectileVisualStyle.Arcane)
             {
@@ -30,9 +41,30 @@ namespace Darkfall.Gameplay
                 visual.transform.localRotation = Quaternion.Euler(0, 0,
                     Mathf.Atan2(projectedDirection.y, projectedDirection.x) * Mathf.Rad2Deg);
             }
+            if (arrow)
+            {
+                var shaft = visual.AddComponent<LineRenderer>();
+                shaft.useWorldSpace = false;
+                shaft.sharedMaterial = LineMaterial;
+                shaft.positionCount = 6;
+                shaft.SetPosition(0, new Vector3(-.57f, 0));
+                shaft.SetPosition(1, new Vector3(-.49f, 0));
+                shaft.SetPosition(2, new Vector3(-.41f, 0));
+                shaft.SetPosition(3, new Vector3(.055f, 0));
+                shaft.SetPosition(4, new Vector3(.075f, 0));
+                shaft.SetPosition(5, new Vector3(.23f, 0));
+                shaft.widthCurve = new AnimationCurve(new Keyframe(0, .04f), new Keyframe(.1f, .079f),
+                    new Keyframe(.2f, .027f), new Keyframe(.78f, .028f),
+                    new Keyframe(.805f, .108f), new Keyframe(1, .003f));
+                shaft.startColor = new Color(.53f, .32f, .17f);
+                shaft.endColor = new Color(1f, .84f, .58f);
+                shaft.sortingOrder = sortingOrder;
+                visual.AddComponent<IsoVisual>().Initialize(root.transform, .51f, 1040);
+                return ProjectileVisualStyle.Shard;
+            }
             var renderer = visual.AddComponent<SpriteRenderer>();
             renderer.sortingOrder = sortingOrder;
-            renderer.color = Color.white;
+            renderer.color = Color.Lerp(Color.white, tint, hostile ? .61f : .28f);
             DarkfallRenderMaterials.MakeEmissive(renderer);
             var frames = LoadFrames("Projectiles", style);
             renderer.sprite = frames[0];
@@ -40,14 +72,14 @@ namespace Darkfall.Gameplay
                 style == ProjectileVisualStyle.Arcane);
 
             var trail = visual.AddComponent<TrailRenderer>();
-            trail.time = .16f;
-            trail.startWidth = style == ProjectileVisualStyle.Arcane ? .13f : .105f;
+            trail.time = .092f;
+            trail.startWidth = style == ProjectileVisualStyle.Arcane ? .084f : .066f;
             trail.endWidth = 0f;
             trail.minVertexDistance = .035f;
             trail.numCornerVertices = 3;
             trail.numCapVertices = 3;
             trail.sharedMaterial = LineMaterial;
-            trail.startColor = new Color(tint.r, tint.g, tint.b, .72f);
+            trail.startColor = new Color(tint.r, tint.g, tint.b, .56f);
             trail.endColor = new Color(tint.r, tint.g, tint.b, 0f);
             trail.sortingOrder = sortingOrder - 1;
 
@@ -60,13 +92,15 @@ namespace Darkfall.Gameplay
             light.falloffIntensity = .86f;
             light.shadowsEnabled = true;
             light.shadowIntensity = .7f;
+            visual.AddComponent<IsoVisual>().Initialize(root.transform, .46f, 1040);
             return style;
         }
 
         public static void SpawnImpact(Vector2 position, ProjectileVisualStyle style, Color tint, float scale = 1f)
         {
             var root = new GameObject(style + " Impact");
-            root.transform.position = IsoWorld.Project(position, .12f);
+            root.transform.SetParent(GameManager.Instance?.LevelRoot, false);
+            root.transform.position = IsoWorld.Project(position, .12f + (GameManager.Instance?.Dungeon?.SurfaceHeight(position) ?? 0f));
             root.transform.localScale = Vector3.one * scale;
             var renderer = root.AddComponent<SpriteRenderer>();
             renderer.sortingOrder = IsoWorld.SortingOrder(position, 1040);
@@ -84,10 +118,12 @@ namespace Darkfall.Gameplay
             root.AddComponent<FadeLight>().Initialize(light, .32f);
         }
 
-        public static void SpawnPulse(Vector2 position, Color color, float radius, float duration = .48f)
+        public static GameObject SpawnPulse(Vector2 position, Color color, float radius, float duration = .48f,
+            bool warning = false, Vector2 aim = default, float halfAngle = 0)
         {
             var root = new GameObject("Ability Pulse");
-            root.transform.position = IsoWorld.Project(position, .04f);
+            root.transform.SetParent(GameManager.Instance?.LevelRoot, false);
+            root.transform.position = IsoWorld.Project(position, .04f + (GameManager.Instance?.Dungeon?.SurfaceHeight(position) ?? 0f));
             var ring = root.AddComponent<LineRenderer>();
             ring.loop = true;
             ring.useWorldSpace = false;
@@ -96,7 +132,7 @@ namespace Darkfall.Gameplay
             ring.numCornerVertices = 3;
             ring.sharedMaterial = LineMaterial;
             ring.sortingOrder = IsoWorld.SortingOrder(position, 1040);
-            root.AddComponent<ExpandingRing>().Initialize(ring, color, radius, duration);
+            root.AddComponent<ExpandingRing>().Initialize(ring, color, radius, duration, warning, aim, halfAngle);
             var light = root.AddComponent<Light2D>();
             light.lightType = Light2D.LightType.Point;
             light.color = color;
@@ -105,19 +141,24 @@ namespace Darkfall.Gameplay
             light.pointLightOuterRadius = Mathf.Max(1.2f, radius * .7f);
             light.falloffIntensity = .92f;
             root.AddComponent<FadeLight>().Initialize(light, duration);
+            return root;
         }
 
-        public static void SpawnAfterimage(Vector2 position, Sprite sprite, Color color, Vector2 facing)
+        public static void SpawnAfterimage(Vector2 position, Sprite sprite, Color color, Vector2 facing,
+            bool flip = false, float scale = 1f)
         {
             if (sprite == null) return;
             var root = new GameObject("Dash Afterimage");
-            root.transform.position = IsoWorld.Project(position);
+            root.transform.SetParent(GameManager.Instance?.LevelRoot, false);
+            root.transform.position = IsoWorld.Project(position, GameManager.Instance?.Dungeon?.SurfaceHeight(position) ?? 0f);
             var renderer = root.AddComponent<SpriteRenderer>();
             renderer.sprite = sprite;
+            renderer.flipX = flip;
+            root.transform.localScale = Vector3.one * scale;
             renderer.color = color;
             renderer.sortingOrder = IsoWorld.SortingOrder(position, 1018);
             DarkfallRenderMaterials.MakeEmissive(renderer);
-            root.AddComponent<FadeSprite>().Initialize(renderer, .3f, .94f);
+            root.AddComponent<FadeSprite>().Initialize(renderer, .3f, color.a);
         }
 
         public static void SpawnStatus(Transform target, StatusVisualStyle status, float duration, float scale = 1f)
@@ -205,14 +246,16 @@ namespace Darkfall.Gameplay
         public static void SpawnLightning(Vector2 from, Vector2 to, Color color)
         {
             var root = new GameObject("Arc Lightning");
+            root.transform.SetParent(GameManager.Instance?.LevelRoot, false);
+            var dungeon = GameManager.Instance?.Dungeon;
             var line = root.AddComponent<LineRenderer>();
             line.useWorldSpace = true;
             line.positionCount = 9;
             line.widthMultiplier = .045f;
             line.sharedMaterial = LineMaterial;
             line.sortingOrder = IsoWorld.SortingOrder((from + to) * .5f, 1050);
-            from = IsoWorld.Project(from, .22f);
-            to = IsoWorld.Project(to, .22f);
+            from = IsoWorld.Project(from, .22f + (dungeon?.SurfaceHeight(from) ?? 0f));
+            to = IsoWorld.Project(to, .22f + (dungeon?.SurfaceHeight(to) ?? 0f));
             var perpendicular = Vector2.Perpendicular((to - from).normalized);
             for (var i = 0; i < line.positionCount; i++)
             {
@@ -315,18 +358,36 @@ namespace Darkfall.Gameplay
         private float radius;
         private float duration;
         private float startedAt;
-        public void Initialize(LineRenderer target, Color tint, float finalRadius, float seconds)
-        { line = target; color = tint; radius = finalRadius; duration = seconds; startedAt = Time.time; }
+        private bool warning;
+        public void Initialize(LineRenderer target, Color tint, float finalRadius, float seconds,
+            bool hold, Vector2 aim, float halfAngle)
+        {
+            line = target;
+            color = tint;
+            radius = finalRadius;
+            duration = Mathf.Max(.01f, seconds);
+            warning = hold;
+            startedAt = Time.time;
+            var centerAngle = Mathf.Atan2(aim.y, aim.x);
+            var sector = halfAngle > 0;
+            if (sector) line.SetPosition(0, Vector3.zero);
+            for (var i = sector ? 1 : 0; i < line.positionCount; i++)
+            {
+                var angle = sector ? centerAngle + Mathf.Lerp(-halfAngle, halfAngle, (i - 1f) / (line.positionCount - 2f)) :
+                    i * Mathf.PI * 2f / line.positionCount;
+                line.SetPosition(i, IsoWorld.ProjectDirection(new Vector2(Mathf.Cos(angle), Mathf.Sin(angle))) * radius);
+            }
+            Update();
+        }
+
         private void Update()
         {
             var t = Mathf.Clamp01((Time.time - startedAt) / duration);
-            var eased = 1f - Mathf.Pow(1f - t, 3f);
-            for (var i = 0; i < line.positionCount; i++)
-            {
-                var angle = i * Mathf.PI * 2f / line.positionCount;
-                line.SetPosition(i, new Vector3(Mathf.Cos(angle), Mathf.Sin(angle) * .5f) * radius * eased);
-            }
-            line.startColor = line.endColor = new Color(color.r, color.g, color.b, (1f - t) * .85f);
+            var eased = warning ? 1f : Mathf.Max(.02f, 1f - Mathf.Pow(1f - t, 3f));
+            line.transform.localScale = Vector3.one * eased;
+            line.widthMultiplier = warning ? .022f + .038f * t * t : .043f;
+            var alpha = warning ? .47f + .53f * t : (1f - t) * .85f;
+            line.startColor = line.endColor = new Color(color.r, color.g, color.b, alpha * color.a);
             if (t >= 1f) Destroy(gameObject);
         }
     }

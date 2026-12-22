@@ -18,6 +18,7 @@ namespace Darkfall.Gameplay
         private SpriteRenderer closedRenderer;
         private int obstacleId;
         private int killsAtSpawn;
+        private Rect closedGate;
         private int killsRequired;
         private float opening;
         private bool openingStarted;
@@ -50,6 +51,7 @@ namespace Darkfall.Gameplay
             var blocker = feature.Vertical
                 ? new Rect(feature.Position.x - .14f, feature.Position.y - width * .5f, .28f, width)
                 : new Rect(feature.Position.x - width * .5f, feature.Position.y - .14f, width, .28f);
+            door.closedGate = blocker;
             door.obstacleId = data.AddDynamicObstacle(blocker);
             Active.Add(door);
         }
@@ -115,14 +117,17 @@ namespace Darkfall.Gameplay
             if (lockKind == DungeonDoorLockKind.Key &&
                 !(GameManager.Instance?.Inventory.TryConsume(keyId) ?? false))
             {
+                GameManager.Instance?.Audio.PlayEffect("Latch", .68f);
                 GameManager.Instance?.ShowMessage("Нужен ключ от этой двери");
                 return true;
             }
             if (lockKind == DungeonDoorLockKind.EnemySeal && RemainingKills > 0)
             {
+                GameManager.Instance?.Audio.PlayEffect("Latch", .68f);
                 GameManager.Instance?.ShowMessage($"Печать требует ещё убийств: {RemainingKills}");
                 return true;
             }
+            GameManager.Instance?.Audio.PlayEffect("StoneGate", .72f);
             openingStarted = true;
             return true;
         }
@@ -230,6 +235,24 @@ namespace Darkfall.Gameplay
                 nearest = door;
             }
             return nearest;
+        }
+
+        // There is at most one optional locked door. Other doors open freely. A seal
+        // cannot demand kills from enemies that are themselves behind that seal.
+        public static void LimitSealRequirements(IEnumerable<Vector2Int> enemies)
+        {
+            foreach (var door in Active)
+            {
+                if (door == null || door.lockKind != DungeonDoorLockKind.EnemySeal) continue;
+                var reachable = door.dungeon.ReachableFromStart(door.closedGate);
+                var available = 0;
+                foreach (var cell in enemies)
+                    if (reachable[cell.x, cell.y]) available++;
+                door.killsRequired = Mathf.Min(available, door.killsRequired);
+                if (door.killsRequired > 0) continue;
+                door.lockKind = DungeonDoorLockKind.None;
+                door.ApplyLockedTint();
+            }
         }
 
         public static void SpawnRequiredKeys(PlayerController player, DungeonData data)

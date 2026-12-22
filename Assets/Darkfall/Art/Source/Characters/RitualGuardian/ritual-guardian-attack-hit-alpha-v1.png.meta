@@ -335,7 +335,15 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      ritual-guardian-attack-hit-alpha-v1_0: 6169150446416254333
+      ritual-guardian-attack-hit-alpha-v1_1: -6181311924932799469
+      ritual-guardian-attack-hit-alpha-v1_2: 4257261744271594957
+      ritual-guardian-attack-hit-alpha-v1_3: -3672431812142915562
+      ritual-guardian-attack-hit-alpha-v1_4: -4898002696601968761
+      ritual-guardian-attack-hit-alpha-v1_5: -13785621701843300
+      ritual-guardian-attack-hit-alpha-v1_6: -5292812349205674922
+      ritual-guardian-attack-hit-alpha-v1_7: 4269128973187207908
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

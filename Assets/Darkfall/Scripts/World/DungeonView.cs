@@ -20,6 +20,9 @@ namespace Darkfall.World
         private readonly List<Texture2D> runtimeTextures = new List<Texture2D>();
         private readonly List<Sprite> runtimeSprites = new List<Sprite>();
         private DungeonVisualProfile profile;
+        private ArchitectureOcclusionFade wallFade;
+        private float FloorUvScale => profile.Id == "ember-vaults" ? .184f :
+            profile.Id == "obsidian-sanctum" ? .148f : .127f;
         private Transform architectureDecor;
         private Transform structuralDecor;
         private Transform lightDecor;
@@ -44,13 +47,17 @@ namespace Darkfall.World
             Clear();
             decorFootprints.Clear();
             profile = DungeonVisualProfile.ForDepth(depth);
+            wallFade = GetComponent<ArchitectureOcclusionFade>() ?? gameObject.AddComponent<ArchitectureOcclusionFade>();
+            wallFade.ResetSections();
             gameObject.name = "Dungeon · " + profile.Id;
             DungeonFloorTileResolver.Resolve(data, data.GenerationInfo != null ? data.GenerationInfo.seed : depth);
             DungeonWallTileResolver.Resolve(data, data.GenerationInfo != null ? data.GenerationInfo.seed : depth);
             var contour = DungeonContour.Build(data);
             architectureDecor = CreateGroup(transform, "Architecture · " + profile.Id);
-            BuildContourFloor(contour, data);
             BuildContextFloorTiles(data);
+            BuildRaisedFloorCaps(data);
+            BuildElevationRisers(data);
+            BuildStairRamps(data);
             BuildWallFoundationApron(contour, data);
             BuildHazardSurfaces(data);
             BuildContourWalls(contour, data);
@@ -76,7 +83,8 @@ namespace Darkfall.World
             // shrine even though both placements were individually valid.
             foreach (var setPiece in data.SetPieces)
             {
-                if (setPiece.Kind == DungeonSetPieceKind.Shrine)
+                if (setPiece.Kind == DungeonSetPieceKind.Shrine ||
+                    setPiece.Kind == DungeonSetPieceKind.BiomeLandmark)
                     RegisterDecor(setPiece.Anchor, 1.65f);
                 else if (setPiece.Kind == DungeonSetPieceKind.EventRoom)
                     RegisterDecor(setPiece.Anchor, 1.35f);
@@ -276,11 +284,9 @@ namespace Darkfall.World
                         CreateProp(data, 7, setPiece.Anchor + Vector2.up * .82f, .58f,
                             label + " Chains", false, structuralDecor);
                         break;
-                    default:
-                        // CatacombShrineScenario owns the animated shrine at its semantic anchor.
-                        if (setPiece.Kind != DungeonSetPieceKind.Shrine)
-                            CreateProp(data, 6, setPiece.Anchor, setPiece.Mask.width >= 5 ? .92f : .78f,
-                                label, true, structuralDecor);
+                    case DungeonSetPieceKind.BiomeLandmark:
+                        // ChapterLandmark draws the interactive object once the player exists.
+                        data.AddLightSource(setPiece.Anchor, profile.FireTint, 4.4f, .06f);
                         break;
                 }
             }
@@ -444,8 +450,8 @@ namespace Darkfall.World
 
         private Material CreateHazardSurfaceMaterial(DungeonHazardKind kind)
         {
-            const int size = 64;
-            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false, false)
+            const int size = 192;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true, false)
             {
                 name = "Seamless " + kind + " Surface",
                 wrapMode = TextureWrapMode.Repeat,
@@ -458,21 +464,22 @@ namespace Darkfall.World
             {
                 var u = x / (float)size;
                 var v = y / (float)size;
-                // Periodic functions make opposite texture borders identical. Quantisation keeps
-                // the late-90s hand-painted cadence without exposing a square repeat.
-                var broad = Mathf.Sin((u + v) * Mathf.PI * 4f + Mathf.Sin(v * Mathf.PI * 2f) * 1.7f);
-                var cross = Mathf.Sin((u * 3f - v * 2f) * Mathf.PI * 2f +
-                                      Mathf.Cos(u * Mathf.PI * 2f) * 1.35f);
-                var grain = Mathf.Sin((u * 9f + v * 7f) * Mathf.PI * 2f) * .18f;
-                var field = Mathf.Round((broad * .57f + cross * .31f + grain) * 5f) / 5f;
-                var value = 1f + field * SurfaceContrast(kind);
-                var highlight = Mathf.Clamp01((field - .28f) * 1.8f) * SurfaceHighlight(kind);
-                var color = baseColor * value + HazardGlowColor(kind) * highlight;
+                // Periodic domain warp. Narrow ember cracks, deep pools and glints share a
+                // continuous flow field across corners and bridge cells.
+                var phaseX = u * Mathf.PI * 2f;
+                var phaseY = v * Mathf.PI * 2f;
+                var warp = Mathf.Sin(phaseX * 5 + Mathf.Sin(phaseY * 4)) +
+                           Mathf.Sin(phaseY * 8 + Mathf.Cos(phaseX * 3)) * .54f;
+                var field = Mathf.Sin(phaseX * 3 + phaseY * 2 + warp) * .55f +
+                            Mathf.Cos(phaseY * 5 - phaseX * 2 + warp * 1.8f) * .3f +
+                            Mathf.Sin(phaseX * 13 + phaseY * 11 + warp * 3f) * .15f;
+                var vein = Mathf.Pow(Mathf.Clamp01(1f - Mathf.Abs(field)), 8f);
+                var color = baseColor * (.68f + field * .23f) + HazardGlowColor(kind) * (vein * .37f);
                 color.a = baseColor.a;
                 pixels[y * size + x] = color;
             }
             texture.SetPixels(pixels);
-            texture.Apply(false, false);
+            texture.Apply(true, true);
             runtimeTextures.Add(texture);
             return new Material(DarkfallRenderMaterials.SpriteUnlit)
             {
@@ -480,21 +487,6 @@ namespace Darkfall.World
                 color = Color.white,
                 mainTexture = texture
             };
-        }
-
-        private static float SurfaceContrast(DungeonHazardKind kind)
-        {
-            if (kind == DungeonHazardKind.Lava) return .38f;
-            if (kind == DungeonHazardKind.VoidRift) return .31f;
-            if (kind == DungeonHazardKind.Bile) return .25f;
-            return .2f;
-        }
-
-        private static float SurfaceHighlight(DungeonHazardKind kind)
-        {
-            if (kind == DungeonHazardKind.Lava) return .42f;
-            if (kind == DungeonHazardKind.VoidRift) return .26f;
-            return .16f;
         }
 
         private bool CreateAuthoredHazardModule(Transform parent, DungeonHazardCell hazard, DungeonData data)
@@ -626,53 +618,12 @@ namespace Darkfall.World
         {
             switch (kind)
             {
-                case DungeonHazardKind.Lava: return new Color(.64f, .075f, .008f, .98f);
-                case DungeonHazardKind.Brine: return new Color(.025f, .27f, .32f, .9f);
-                case DungeonHazardKind.Bile: return new Color(.21f, .31f, .025f, .92f);
-                case DungeonHazardKind.VoidRift: return new Color(.20f, .025f, .39f, .94f);
-                default: return new Color(.34f, .04f, .018f, .9f);
+                case DungeonHazardKind.Lava: return new Color(.39f, .093f, .032f, .93f);
+                case DungeonHazardKind.Brine: return new Color(.062f, .174f, .19f, .84f);
+                case DungeonHazardKind.Bile: return new Color(.13f, .19f, .06f, .88f);
+                case DungeonHazardKind.VoidRift: return new Color(.16f, .075f, .25f, .89f);
+                default: return new Color(.27f, .063f, .027f, .89f);
             }
-        }
-
-        private void BuildContourFloor(DungeonContour contour, DungeonData data)
-        {
-            var vertices = new List<Vector3>();
-            var triangles = new List<int>();
-            var colors = new List<Color>();
-            var uvs = new List<Vector2>();
-            const float uvScale = .08f;
-            foreach (var polygon in contour.FloorPolygons)
-            {
-                var index = vertices.Count;
-                var center = Vector2.zero;
-                for (var i = 0; i < polygon.Length; i++) center += polygon[i];
-                center /= polygon.Length;
-                var elevation = data.SurfaceHeight(center);
-                var level = data.ElevationLevel(Mathf.FloorToInt(center.x), Mathf.FloorToInt(center.y));
-                var tint = ElevationFloorTint(profile.FloorTint *
-                    RandomTint(Mathf.FloorToInt(center.x), Mathf.FloorToInt(center.y)), level);
-                for (var i = 0; i < polygon.Length; i++)
-                {
-                    var point = IsoWorld.Project(polygon[i]);
-                    point.y += elevation;
-                    vertices.Add(point);
-                    colors.Add(tint);
-                    uvs.Add(polygon[i] * uvScale);
-                }
-                for (var i = 1; i < polygon.Length - 1; i++)
-                {
-                    triangles.Add(index);
-                    triangles.Add(index + i + 1);
-                    triangles.Add(index + i);
-                }
-            }
-            var mesh = MakeMesh("Continuous Isometric Floor", vertices, triangles, colors, uvs);
-            var material = CreateTexturedMaterial(profile.FloorTexture);
-            CreateLayer(mesh.name, mesh, material, -20);
-            BuildRaisedFloorCaps(data);
-            BuildElevationRisers(data);
-            BuildStairRamps(data);
-            BuildElevationGuardrails(data);
         }
 
         private void BuildStairRamps(DungeonData data)
@@ -696,17 +647,11 @@ namespace Darkfall.World
                 var lowerDirection = negative < positive ? -normal : normal;
                 var lowerLevel = Mathf.Min(negative, positive);
                 var upperLevel = Mathf.Max(negative, positive);
-                // Raised platforms already use the authored exterior stair module. This composite
-                // mesh is the recessed counterpart and must never be drawn on top of that module.
-                if (lowerLevel >= 0) continue;
-                const float flightDepth = 1.42f;
-                // A 2/3-cell authored opening must also produce a 2/3-cell visual flight. The
-                // previous hard cap made the wide variant look like the same narrow ramp inside a
-                // larger hole.
-                var halfWidth = Mathf.Max(.68f, feature.Width * .5f - .12f);
+                var halfWidth = feature.Width * .5f;
+                const float flightDepth = DungeonData.StairLength;
                 var upperCenter = feature.Position;
                 var lowerCenter = feature.Position + lowerDirection * flightDepth;
-                var tint = Color.Lerp(profile.FloorTint, profile.WallTint, .32f) * .78f;
+                var tint = Color.Lerp(profile.FloorTint, Color.white, .4f);
                 const int stepCount = 7;
                 for (var step = 0; step < stepCount; step++)
                 {
@@ -716,40 +661,51 @@ namespace Darkfall.World
                     var far = Vector2.Lerp(upperCenter, lowerCenter, farT);
                     var height = Mathf.Lerp(upperLevel, lowerLevel, nearT) * DungeonData.ElevationStepHeight;
                     var nextHeight = Mathf.Lerp(upperLevel, lowerLevel, farT) * DungeonData.ElevationStepHeight;
-                    var logical = new[]
+                    // Each tread has a bevel and a shaded riser. Build the side curbs on the
+                    // same intervals as the two collision strips, including the end returns.
+                    for (var lane = -1; lane <= 1; lane++)
                     {
-                        near - tangent * halfWidth, near + tangent * halfWidth,
-                        far + tangent * halfWidth, far - tangent * halfWidth
-                    };
-                    var index = vertices.Count;
-                    for (var i = 0; i < logical.Length; i++)
-                    {
-                        vertices.Add(IsoWorld.Project(logical[i]) + Vector2.up * height);
-                        colors.Add(tint);
-                        uvs.Add(logical[i] * .08f);
+                        var inner = halfWidth - DungeonData.StairBorder;
+                        var left = lane < 0 ? -halfWidth : lane == 0 ? -inner : inner;
+                        var right = lane > 0 ? halfWidth : lane == 0 ? inner : -inner;
+                        var lift = lane == 0 ? 0f : .07f;
+                        var stone = lane == 0 ? Color.Lerp(tint, Color.white, .22f) :
+                            Color.Lerp(tint, profile.WallTint, .45f);
+                        var shade = new Color(.52f, .52f, .52f, 1f);
+                        var a = near + tangent * left;
+                        var b = near + tangent * right;
+                        var c = far + tangent * right;
+                        var d = far + tangent * left;
+                        var bevel = lowerDirection * .035f;
+                        var top = Vector2.up * (height + lift);
+                        var bottom = Vector2.up * nextHeight;
+                        AddScreenQuad(vertices, triangles, colors, uvs,
+                            IsoWorld.Project(a) + top, IsoWorld.Project(b) + top,
+                            IsoWorld.Project(c - bevel) + top, IsoWorld.Project(d - bevel) + top,
+                            stone, a, b);
+                        AddScreenQuad(vertices, triangles, colors, uvs,
+                            IsoWorld.Project(d - bevel) + top, IsoWorld.Project(c - bevel) + top,
+                            IsoWorld.Project(c) + top, IsoWorld.Project(d) + top,
+                            stone * 1.32f, a, b);
+                        AddScreenQuad(vertices, triangles, colors, uvs,
+                            IsoWorld.Project(d) + top, IsoWorld.Project(c) + top,
+                            IsoWorld.Project(c) + bottom, IsoWorld.Project(d) + bottom,
+                            stone * shade, a, b);
+                        if (lane < 0)
+                        {
+                            // The far curb has a visible inward edge between its cap and the tread.
+                            // Omitting it left a triangular hole at each riser.
+                            var tread = Vector2.up * height;
+                            AddScreenQuad(vertices, triangles, colors, uvs, IsoWorld.Project(b) + top,
+                                IsoWorld.Project(c) + top, IsoWorld.Project(c) + tread,
+                                IsoWorld.Project(b) + tread, stone * shade, b, c);
+                        }
+                        if (lane != 1) continue;
+                        AddScreenQuad(vertices, triangles, colors, uvs, IsoWorld.Project(b) + top,
+                            IsoWorld.Project(c) + top, IsoWorld.Project(c) + Vector2.up * (lowerLevel * DungeonData.ElevationStepHeight),
+                            IsoWorld.Project(b) + Vector2.up * (lowerLevel * DungeonData.ElevationStepHeight),
+                            stone * shade, b, c);
                     }
-                    triangles.Add(index); triangles.Add(index + 2); triangles.Add(index + 1);
-                    triangles.Add(index); triangles.Add(index + 3); triangles.Add(index + 2);
-
-                    // The vertical face is what makes the height change readable as stairs rather
-                    // than a smooth painted ramp. It also closes every screen-space crack between
-                    // consecutive tread planes.
-                    var riser = new[]
-                    {
-                        far - tangent * halfWidth, far + tangent * halfWidth
-                    };
-                    index = vertices.Count;
-                    vertices.Add(IsoWorld.Project(riser[0]) + Vector2.up * height);
-                    vertices.Add(IsoWorld.Project(riser[1]) + Vector2.up * height);
-                    vertices.Add(IsoWorld.Project(riser[1]) + Vector2.up * nextHeight);
-                    vertices.Add(IsoWorld.Project(riser[0]) + Vector2.up * nextHeight);
-                    for (var i = 0; i < 4; i++)
-                    {
-                        colors.Add(profile.WallTint * .68f);
-                        uvs.Add(riser[Mathf.Min(i, 1)] * .08f);
-                    }
-                    triangles.Add(index); triangles.Add(index + 1); triangles.Add(index + 2);
-                    triangles.Add(index); triangles.Add(index + 2); triangles.Add(index + 3);
                 }
             }
             if (vertices.Count == 0) return;
@@ -757,11 +713,29 @@ namespace Darkfall.World
             CreateLayer(mesh.name, mesh, CreateTexturedMaterial(profile.FloorTexture), 974);
             var stairReadability = new Material(DarkfallRenderMaterials.SpriteUnlit)
             {
-                color = new Color(.76f, .72f, .64f, .28f),
+                color = new Color(.92f, .86f, .78f, .48f),
                 mainTexture = Resources.Load<Texture2D>(profile.FloorTexture)
             };
             materials.Add(stairReadability);
             CreateLayer("Elevation Stair Readability", mesh, stairReadability, 975);
+        }
+
+        // Adjacent quads share colour and UV. Darken only the foot of actual walls.
+        private Color FloorCorner(DungeonData data, Vector2 vertex, int level)
+        {
+            var x = (int)vertex.x;
+            var y = (int)vertex.y;
+            var neighbours = 0;
+            for (var dx = -1; dx <= 0; dx++)
+            for (var dy = -1; dy <= 0; dy++)
+                if (data.IsFloor(x + dx, y + dy) && data.ElevationLevel(x + dx, y + dy) == level)
+                    neighbours++;
+            var baseColor = RoomMaterialTint(data, x, y, ElevationFloorTint(profile.FloorTint, level));
+            var value = Mathf.Lerp(.53f, 1f, neighbours * .25f) *
+                (.93f + Mathf.PerlinNoise(x * .31f, y * .31f) * .1f);
+            var color = baseColor * value;
+            color.a = 1f;
+            return color;
         }
 
         private void BuildContextFloorTiles(DungeonData data)
@@ -775,25 +749,19 @@ namespace Darkfall.World
                 var index = vertices.Count;
                 var x = tile.Cell.x;
                 var y = tile.Cell.y;
-                var height = data.SurfaceHeight(new Vector2(x + .5f, y + .5f));
+                // Ground is flat under the stair mesh. Sampling the ramp at the cell centre
+                // would lift the entire tile and leave a crack at its outside edge.
+                if (data.ElevationLevel(x, y) > 0) continue;
+                var height = data.FloorHeight(x, y);
                 var logical = new[] { new Vector2(x, y), new Vector2(x + 1, y),
                     new Vector2(x + 1, y + 1), new Vector2(x, y + 1) };
-                var edgeFactor = tile.Kind == DungeonFloorTileKind.Center ? 1f :
-                    tile.Kind == DungeonFloorTileKind.InnerCorner ? .93f : .84f;
-                if (tile.Damaged) edgeFactor *= .82f;
-                var tint = ElevationFloorTint(profile.FloorTint *
-                    RandomTint(x + tile.Variant * 7, y + tile.Variant * 11), data.ElevationLevel(x, y));
-                tint = RoomMaterialTint(data, x, y, tint) * edgeFactor;
-                // Each variant samples another stable portion of the repeatable source texture.
-                // A future authored atlas can replace this UV policy without touching generation.
-                var uvOffset = new Vector2(tile.Variant * .271f, tile.Variant * .163f);
                 for (var i = 0; i < logical.Length; i++)
                 {
                     var point = IsoWorld.Project(logical[i]);
                     point.y += height;
                     vertices.Add(point);
-                    colors.Add(tint);
-                    uvs.Add(logical[i] * .08f + uvOffset);
+                    colors.Add(FloorCorner(data, logical[i], data.ElevationLevel(x, y)));
+                    uvs.Add(logical[i] * FloorUvScale);
                 }
                 triangles.Add(index); triangles.Add(index + 1); triangles.Add(index + 2);
                 triangles.Add(index); triangles.Add(index + 2); triangles.Add(index + 3);
@@ -824,7 +792,7 @@ namespace Darkfall.World
                     projected.y += elevation;
                     vertices.Add(projected);
                     colors.Add(profile.FloorTint * .58f);
-                    uvs.Add(logical[i] * .08f);
+                    uvs.Add(logical[i] * FloorUvScale);
                 }
                 triangles.Add(index); triangles.Add(index + 1); triangles.Add(index + 2);
                 triangles.Add(index); triangles.Add(index + 2); triangles.Add(index + 3);
@@ -832,46 +800,6 @@ namespace Darkfall.World
             if (vertices.Count == 0) return;
             var mesh = MakeMesh("Wall Stone Foundation Apron", vertices, triangles, colors, uvs);
             CreateLayer(mesh.name, mesh, CreateTexturedMaterial(profile.FloorTexture), -18);
-        }
-
-        private void BuildElevationGuardrails(DungeonData data)
-        {
-            if (!ArchitectureSpriteLibrary.HasBiome(profile.Id)) return;
-            var moduleIndex = 70000;
-            for (var x = 0; x < data.Width; x++)
-            for (var y = 0; y < data.Height; y++)
-            {
-                var level = data.ElevationLevel(x, y);
-                var top = level * DungeonData.ElevationStepHeight;
-                AddElevationGuardrail(data, x, y, x - 1, y,
-                    new Vector2(x, y + .5f), true, top, ref moduleIndex);
-                AddElevationGuardrail(data, x, y, x + 1, y,
-                    new Vector2(x + 1, y + .5f), true, top, ref moduleIndex);
-                AddElevationGuardrail(data, x, y, x, y - 1,
-                    new Vector2(x + .5f, y), false, top, ref moduleIndex);
-                AddElevationGuardrail(data, x, y, x, y + 1,
-                    new Vector2(x + .5f, y + 1), false, top, ref moduleIndex);
-            }
-        }
-
-        private void AddElevationGuardrail(DungeonData data, int upperX, int upperY, int lowerX, int lowerY,
-            Vector2 anchor, bool vertical, float top, ref int moduleIndex)
-        {
-            // Outer dungeon contours already own their wall. This guardrail exists only where two
-            // walkable floors touch at different levels: precisely the case that otherwise reads
-            // as a fake open passage despite traversal being blocked.
-            if (!data.IsFloor(lowerX, lowerY) || data.ElevationLevel(lowerX, lowerY) >=
-                data.ElevationLevel(upperX, upperY) || IsStairRiserOpening(data, anchor, vertical)) return;
-            var role = ArchitectureSpriteLibrary.WallRoleForAxis(profile.Id, vertical);
-            var flip = ArchitectureSpriteLibrary.FlipForAxis(profile.Id, role, vertical);
-            var lowerLevel = data.ElevationLevel(lowerX, lowerY);
-            // A sunken room owns walls rooted in its own floor. Keeping them at the main-floor
-            // ledge made the floor descend while the whole room silhouette stayed at elevation 0.
-            // Raised platforms still need their guard wall on the upper platform.
-            var wallElevation = lowerLevel < 0
-                ? lowerLevel * DungeonData.ElevationStepHeight
-                : top;
-            CreateArchitectureModule(role, anchor, flip, .985f, moduleIndex++, wallElevation);
         }
 
         private void BuildRaisedFloorCaps(DungeonData data)
@@ -884,7 +812,7 @@ namespace Darkfall.World
             var seamTriangles = new List<int>();
             var seamColors = new List<Color>();
             var seamUvs = new List<Vector2>();
-            const float uvScale = .08f;
+            var uvScale = FloorUvScale;
             for (var x = 0; x < data.Width; x++)
             for (var y = 0; y < data.Height; y++)
             {
@@ -903,7 +831,7 @@ namespace Darkfall.World
                     projected.y += height;
                     vertices.Add(projected);
                     uvs.Add(point * uvScale);
-                    colors.Add(ElevationFloorTint(profile.FloorTint * RandomTint(x, y), level));
+                    colors.Add(FloorCorner(data, point, level));
                 }
                 // Project() reverses the apparent Y axis. These must be clockwise in projected
                 // space or the 2D renderer culls the entire upper plane as a back face.
@@ -963,6 +891,16 @@ namespace Darkfall.World
             {
                 var level = data.ElevationLevel(x, y);
                 if (!data.IsFloor(x, y)) continue;
+                // Mark back-facing edges of pits without erecting a full-height sprite wall.
+                if (level < 0)
+                {
+                    if (data.ElevationLevel(x + 1, y) > level)
+                        AddPlatformCapSeam(vertices, triangles, colors, uvs,
+                            new Vector2(x + 1, y), new Vector2(x + 1, y + 1), Vector2.right, 0f);
+                    if (data.ElevationLevel(x, y + 1) > level)
+                        AddPlatformCapSeam(vertices, triangles, colors, uvs,
+                            new Vector2(x, y + 1), new Vector2(x + 1, y + 1), Vector2.up, 0f);
+                }
                 // Only screen-facing (+X/+Y) platform faces are visible in this projection. The
                 // -X/-Y faces are behind the upper floor; rendering them in a 2D pipeline makes
                 // them appear through that floor as interior walls.
@@ -1258,42 +1196,10 @@ namespace Darkfall.World
 
         private void BuildThresholdArchitecture(DungeonData data)
         {
-            var featureIndex = 100000;
             foreach (var feature in data.Architecture)
             {
                 if (feature.Kind == DungeonArchitectureKind.ClosedDoor)
-                {
                     DungeonDoor.Spawn(data, feature, profile.Id, architectureDecor);
-                    continue;
-                }
-                // Ordinary circulation is an empty threshold. The arcade artwork is a small
-                // double lancet wall module and must never masquerade as a walk-through gate.
-                if (feature.Kind == DungeonArchitectureKind.OpenGate)
-                    continue;
-                var normal = feature.Vertical ? Vector2.right : Vector2.up;
-                var negativeLevel = data.ElevationLevel(
-                    Mathf.FloorToInt(feature.Position.x - normal.x * .25f),
-                    Mathf.FloorToInt(feature.Position.y - normal.y * .25f));
-                var positiveLevel = data.ElevationLevel(
-                    Mathf.FloorToInt(feature.Position.x + normal.x * .25f),
-                    Mathf.FloorToInt(feature.Position.y + normal.y * .25f));
-                var lowerDirection = negativeLevel < positiveLevel ? -normal : normal;
-                // Up and down are the same physical flight. Its foot always belongs to the lower
-                // platform and its top always terminates at the higher platform; traversal
-                // direction must never select another piece of artwork.
-                var lowerElevation = Mathf.Min(negativeLevel, positiveLevel) *
-                                     DungeonData.ElevationStepHeight;
-
-                // Two- and three-cell openings use the same flight at distinct authored widths.
-                // Only screen X changes so the .9 elevation rise remains exact.
-                var stairHorizontalScale = feature.Width >= 3 ? 1.66f : 1.24f;
-                // The same authored flight serves both directions. Mirror it along its travel
-                // axis when the lower landing lies on the opposite side, otherwise a descent
-                // reads as another staircase rising out of a hole.
-                var stairFlip = Mathf.Min(negativeLevel, positiveLevel) < 0;
-                var stairAnchor = feature.Position + lowerDirection * (stairFlip ? .90f : .64f);
-                CreateArchitectureModule("stairs", stairAnchor, feature.Vertical, 1.03f,
-                    featureIndex++, lowerElevation, stairHorizontalScale, 0, stairFlip);
             }
         }
 
@@ -1309,44 +1215,22 @@ namespace Darkfall.World
         }
 
         private void CreateArchitectureModule(string role, Vector2 anchor, bool flipX, float scale, int index,
-            float elevation = 0f, float horizontalScale = -1f, int visualVariant = 0,
-            bool reverseTravel = false, int endpointTrim = 0)
+            float elevation, int visualVariant, int endpointTrim)
         {
             var sprite = ArchitectureSpriteLibrary.Module(profile.Id, role);
             if (sprite == null) return;
 
-            var owner = new GameObject($"{role} · {index}");
-            owner.transform.SetParent(architectureDecor, false);
-            owner.transform.position = anchor;
-
-            var visual = new GameObject("Projected Architecture");
-            visual.transform.SetParent(owner.transform, false);
+            // These modules never move. Project once, after applying the authored baseline,
+            // instead of overwriting the placement offset every frame in IsoVisual.LateUpdate.
+            var visual = new GameObject($"{role} · {index}");
+            visual.transform.SetParent(architectureDecor, false);
             ArchitectureSpriteLibrary.Placement(profile.Id, role, sprite, out var moduleScale,
                 out var moduleOffset);
-            visual.transform.localPosition = reverseTravel ? Vector3.zero : (Vector3)(moduleOffset * scale);
-            visual.transform.localScale = new Vector3(
-                (horizontalScale > 0f ? horizontalScale : scale) * moduleScale.x,
-                scale * moduleScale.y, 1f);
-            // Reversing travel is a 180-degree rotation of the complete isometric construction.
-            // The imported sprite has a bottom-left pivot, so preserve its visible centre while
-            // rotating; otherwise the staircase jumps several cells away from the threshold.
-            if (reverseTravel)
-            {
-                visual.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
-            }
-
-            // Multi-sprite architecture was imported with a bottom-left pivot. A centred runtime
-            // view of the same texture rect lets the reversed preset rotate around its actual
-            // construction rather than around an arbitrary canvas corner.
+            if (flipX) moduleOffset.x = -moduleOffset.x;
+            visual.transform.position = IsoWorld.Project(anchor) + Vector2.up * elevation + moduleOffset * scale;
+            visual.transform.localScale = new Vector3(scale * moduleScale.x, scale * moduleScale.y, 1f);
             var renderSprite = sprite;
-            if (reverseTravel)
-            {
-                renderSprite = Sprite.Create(sprite.texture, sprite.rect, new Vector2(.5f, .5f),
-                    sprite.pixelsPerUnit, 0, SpriteMeshType.FullRect, sprite.border);
-                renderSprite.name = sprite.name + " · centered reverse";
-                runtimeSprites.Add(renderSprite);
-            }
-            else if (endpointTrim != 0)
+            if (endpointTrim != 0)
             {
                 var sourceTrim = flipX ? -endpointTrim : endpointTrim;
                 var rect = sprite.rect;
@@ -1373,7 +1257,7 @@ namespace Darkfall.World
             var variantTint = ArchitectureVariantTint(visualVariant);
             readability.color = new Color(.72f * variantTint.r, .72f * variantTint.g,
                 .72f * variantTint.b, .30f);
-            readability.sortingOrder = 0;
+            readability.sortingOrder = IsoWorld.SortingOrder(anchor, 1002);
             DarkfallRenderMaterials.MakeEmissive(readability);
 
             var litObject = new GameObject("Local Light Pass");
@@ -1382,13 +1266,9 @@ namespace Darkfall.World
             lit.sprite = renderSprite;
             lit.flipX = flipX;
             lit.color = variantTint;
-            lit.sortingOrder = 1;
+            lit.sortingOrder = readability.sortingOrder + 1;
             DarkfallRenderMaterials.MakeLit(lit);
-
-            // Architecture stays on one depth system so the stair remains joined to both platform
-            // lips. Traversing actors receive their temporary stair-depth boost in IsoVisual.
-            visual.AddComponent<IsoVisual>().Initialize(owner.transform, elevation, 1002, false);
-            visual.AddComponent<ArchitectureOcclusionFade>().Initialize(elevation);
+            wallFade.Register(anchor, readability, lit);
         }
 
         private static Color ArchitectureVariantTint(int variant)
@@ -1429,8 +1309,8 @@ namespace Darkfall.World
             var texture = Resources.Load<Texture2D>(path);
             if (texture != null)
             {
-                texture.wrapMode = TextureWrapMode.Repeat;
-                texture.filterMode = FilterMode.Bilinear;
+                texture.wrapMode = path == profile.FloorTexture ? TextureWrapMode.Mirror : TextureWrapMode.Repeat;
+                texture.filterMode = FilterMode.Trilinear;
                 material.mainTexture = texture;
             }
             materials.Add(material);
@@ -1463,10 +1343,24 @@ namespace Darkfall.World
         public void Clear()
         {
             for (var i = transform.childCount - 1; i >= 0; i--) Destroy(transform.GetChild(i).gameObject);
-            foreach (var mesh in meshes) Destroy(mesh);
-            foreach (var material in materials) Destroy(material);
-            foreach (var texture in runtimeTextures) Destroy(texture);
-            foreach (var sprite in runtimeSprites) Destroy(sprite);
+            ReleaseAssets();
+        }
+
+        private void OnDestroy() => ReleaseAssets();
+
+        private static void Release(Object asset)
+        {
+            if (asset == null) return;
+            if (Application.isPlaying) Destroy(asset);
+            else DestroyImmediate(asset);
+        }
+
+        private void ReleaseAssets()
+        {
+            foreach (var mesh in meshes) Release(mesh);
+            foreach (var material in materials) Release(material);
+            foreach (var texture in runtimeTextures) Release(texture);
+            foreach (var sprite in runtimeSprites) Release(sprite);
             meshes.Clear();
             materials.Clear();
             runtimeTextures.Clear();
@@ -1606,9 +1500,8 @@ namespace Darkfall.World
             var eventScale = index >= 6 ? 1.24f + hash % 4 * .06f : .88f + hash % 4 * .045f;
             var footprintRadius = index >= 6 ? eventScale * .72f : eventScale * .58f;
             if (!CanPlaceDecor(position, footprintRadius)) return false;
-            if (!data.TryAddObstaclePreservingRoutes(position)) return false;
             var sprite = BiomeEventSpriteLibrary.Get(profile.Id, index);
-            if (sprite == null) return false;
+            if (sprite == null || !data.TryAddObstaclePreservingRoutes(position)) return false;
 
             var root = new GameObject("Biome Event · " + room.theme + " · " + index);
             root.transform.SetParent(eventRoot, false);
@@ -1962,7 +1855,7 @@ namespace Darkfall.World
         {
             var cell = Vector2Int.FloorToInt(position);
             if (!data.IsFloor(cell.x, cell.y)) return false;
-            if (data.IsHazardCell(cell.x, cell.y)) return false;
+            if (data.IsHazardCell(cell.x, cell.y) || data.HasSemantic(cell, DungeonCellSemantic.Stair)) return false;
             var authoredSetPiece = objectName.StartsWith("Wall Theme", System.StringComparison.Ordinal) ||
                                    objectName.StartsWith("Corner Theme", System.StringComparison.Ordinal) ||
                                    objectName.StartsWith("Central Theme", System.StringComparison.Ordinal) ||

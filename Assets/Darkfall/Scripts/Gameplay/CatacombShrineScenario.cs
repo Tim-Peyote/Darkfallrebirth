@@ -33,6 +33,7 @@ namespace Darkfall.Gameplay
             player.AddBarrier(12f + GameManager.Instance.Depth * 1.5f);
             CombatVfx.SpawnPulse(anchor, new Color(.92f, .72f, .32f), 1.65f, .7f);
             GameManager.Instance.ShowMessage("Святилище очистило раны и даровало защиту");
+            GameManager.Instance.Audio.PlayAt("Rite", transform.position, .66f);
             shrineVisual?.Activate();
             StartCoroutine(FinishBlessing());
         }
@@ -75,7 +76,7 @@ namespace Darkfall.Gameplay
             dormant = Load("dormant");
             active = Load("active");
             consumed = Load("consumed");
-            transform.position = IsoWorld.Project(logicalPosition, .055f);
+            transform.position = IsoWorld.Project(logicalPosition, .055f + GameManager.Instance.Dungeon.SurfaceHeight(logicalPosition));
             spriteRenderer = gameObject.AddComponent<SpriteRenderer>();
             spriteRenderer.sprite = dormant;
             spriteRenderer.sortingOrder = IsoWorld.SortingOrder(logicalPosition, 1016);

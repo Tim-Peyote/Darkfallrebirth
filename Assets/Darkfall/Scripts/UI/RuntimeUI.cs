@@ -32,6 +32,10 @@ namespace Darkfall.UI
         private Text toast;
         private Text gameOverStats;
         private Image healthFill;
+        private Image healthLoss;
+        private float lossAt;
+        private PlayerController trackedHero;
+        private Text touchPrimary, touchAlternate;
         private Text healthText;
         private Image heroPortrait;
         private Image abilityFrame;
@@ -71,12 +75,10 @@ namespace Darkfall.UI
             game = manager;
             font = Resources.Load<Font>("Fonts/PTSans-Regular");
             boldFont = Resources.Load<Font>("Fonts/PTSans-Bold");
-            // One UI family prevents Cyrillic fallback and baseline drift between screens.
-            headingFont = boldFont;
             if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (boldFont == null) boldFont = font;
-            // One Cyrillic UI family prevents the title/body mismatch visible in mixed fallbacks.
-            headingFont = boldFont;
+            headingFont = Resources.Load<Font>("Fonts/CormorantGaramond");
+            if (headingFont == null || !headingFont.HasCharacter('Я')) headingFont = boldFont;
             BuildEventSystem();
             BuildCanvas();
             BuildMenu();
@@ -110,7 +112,10 @@ namespace Darkfall.UI
                 if (settingsMenu != null && settingsMenu.activeSelf) { settingsMenu.SetActive(false); return; }
                 if (records != null && records.activeSelf) { records.SetActive(false); return; }
             }
-            if (game == null || hud == null || !hud.activeSelf || game.Player == null || game.Inventory == null || Time.unscaledTime < nextHudRefresh) return;
+            if (game == null || hud == null || !hud.activeSelf || game.Player == null || game.Inventory == null) return;
+            if (healthLoss != null && Time.time >= lossAt && healthLoss.fillAmount > healthFill.fillAmount)
+                healthLoss.fillAmount = Mathf.MoveTowards(healthLoss.fillAmount, healthFill.fillAmount, Time.deltaTime * .68f);
+            if (Time.unscaledTime < nextHudRefresh) return;
             nextHudRefresh = Time.unscaledTime + .1f;
             Refresh();
         }
@@ -154,9 +159,13 @@ namespace Darkfall.UI
             background.color = backgroundTexture != null ? Color.white : new Color(.012f, .014f, .018f, 1f);
             menu.AddComponent<RawImageCover>();
 
-            Panel("Atmosphere", menu.transform, new Color(.005f, .006f, .008f, .22f));
-            menuNavigationShade = Panel("Navigation Shade", menu.transform, new Color(.004f, .005f, .007f, .76f));
-            SetRect(menuNavigationShade.GetComponent<RectTransform>(), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(690, 1080), new Vector2(345, 0));
+            Panel("Atmosphere", menu.transform, new Color(.004f, .009f, .015f, .22f));
+            var embers = new GameObject("Cinders", typeof(RectTransform), typeof(TitleCinders));
+            embers.transform.SetParent(menu.transform, false);
+            Stretch(embers.GetComponent<RectTransform>());
+            embers.GetComponent<TitleCinders>().raycastTarget = false;
+            menuNavigationShade = Panel("Navigation Shade", menu.transform, Color.clear);
+            menuNavigationShade.GetComponent<Image>().raycastTarget = false;
 
             var safe = Panel("Menu Safe Area", menu.transform, Color.clear);
             safe.GetComponent<Image>().raycastTarget = false;
@@ -167,17 +176,18 @@ namespace Darkfall.UI
             var rail = Panel("Title Navigation", titlePage.transform, Color.clear);
             rail.GetComponent<Image>().raycastTarget = false;
             SetRect(rail.GetComponent<RectTransform>(), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(560, 900), new Vector2(306, 0));
-            var wordmark = AddText(rail.transform,
-                "<b>DARKFALL</b>\n<size=27><color=#B89D78>DEPTHS</color></size>", 56,
-                new Vector2(0, 286), new Vector2(460, 132), new Color(.94f, .84f, .65f), TextAnchor.MiddleLeft);
-            wordmark.lineSpacing = .82f;
-            AddDivider(rail.transform, 210, 460);
-            AddButton(rail.transform, "НОВАЯ ИГРА", new Vector2(-20, 132), new Vector2(420, 58), ShowHeroSelect, new Color(.9f, .55f, .18f));
-            AddButton(rail.transform, "НАСТРОЙКИ", new Vector2(-20, 62), new Vector2(420, 54), () => settingsMenu.SetActive(true));
-            AddButton(rail.transform, "РЕКОРДЫ", new Vector2(-20, -4), new Vector2(420, 54), ShowRecords);
-            AddButton(rail.transform, "ВЫХОД", new Vector2(-20, -70), new Vector2(420, 54), QuitGame);
-            AddText(rail.transform, $"ЛУЧШАЯ ГЛУБИНА  {game.Save.bestDepth}     ПОБЕЖДЕНО  {game.Save.totalKills}",
-                16, new Vector2(0, -326), new Vector2(500, 34), new Color(.67f, .61f, .51f), TextAnchor.MiddleLeft);
+            var mark = new GameObject("Darkfall Depths", typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
+            mark.transform.SetParent(rail.transform, false);
+            mark.texture = Resources.Load<Texture2D>("Art/Wordmark");
+            mark.raycastTarget = false;
+            SetRect(mark.rectTransform, Vector2.one * .5f, Vector2.one * .5f, new Vector2(531, 177), new Vector2(18, 250));
+            AddButton(rail.transform, "НОВАЯ ИГРА", new Vector2(18, 78), new Vector2(370, 68), ShowHeroSelect,
+                new Color(.9f, .55f, .18f));
+            AddButton(rail.transform, "НАСТРОЙКИ", new Vector2(18, -6), new Vector2(370, 60), () => settingsMenu.SetActive(true));
+            AddButton(rail.transform, "РЕКОРДЫ", new Vector2(18, -80), new Vector2(370, 60), ShowRecords);
+            AddButton(rail.transform, "ВЫХОД", new Vector2(18, -154), new Vector2(370, 60), QuitGame);
+            AddText(rail.transform, $"ЛУЧШАЯ ГЛУБИНА  {game.Save.bestDepth}     ·     ПОБЕЖДЕНО  {game.Save.totalKills}",
+                16, new Vector2(18, -346), new Vector2(510, 34), new Color(.71f, .65f, .54f), TextAnchor.MiddleCenter);
 
             heroSelectPage = Panel("Hero Select Page", safe.transform, new Color(.004f, .005f, .007f, .46f));
             AddText(heroSelectPage.transform, "ВЫБЕРИТЕ ГЕРОЯ", 40, new Vector2(0, 424), new Vector2(900, 56), new Color(.94f, .84f, .66f), TextAnchor.MiddleCenter);
@@ -199,12 +209,17 @@ namespace Darkfall.UI
 
             var statsPanel = Panel("Player HUD", hud.transform, Color.clear);
             DarkFantasyHudSkin.Apply(statsPanel.GetComponent<Image>(), DarkFantasyHudSkin.Player);
-            var statsAnchor = Application.isMobilePlatform ? new Vector2(0, 0) : new Vector2(0, 1);
-            var statsPosition = Application.isMobilePlatform ? new Vector2(239, 62) : new Vector2(239, -62);
+            var statsAnchor = new Vector2(0, 1);
+            var statsPosition = new Vector2(239, -62);
             SetRect(statsPanel.GetComponent<RectTransform>(), statsAnchor, statsAnchor, new Vector2(454, 108), statsPosition);
             var healthTrack = Panel("Health Track", statsPanel.transform, Color.white);
             DarkFantasySkin.Apply(healthTrack.GetComponent<Image>(), DarkFantasySkin.HealthBar);
             SetRect(healthTrack.GetComponent<RectTransform>(), new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(302, 22), new Vector2(55, -15));
+            healthLoss = Panel("Recent damage", healthTrack.transform, new Color(.93f, .52f, .22f)).GetComponent<Image>();
+            healthLoss.sprite = DarkFantasySkin.HealthFill;
+            healthLoss.type = Image.Type.Filled;
+            healthLoss.fillMethod = Image.FillMethod.Horizontal;
+            healthLoss.raycastTarget = false;
             var fillObject = Panel("Health Fill", healthTrack.transform, Color.white);
             healthFill = fillObject.GetComponent<Image>();
             healthFill.sprite = DarkFantasySkin.HealthFill;
@@ -214,7 +229,7 @@ namespace Darkfall.UI
             heroPortrait.transform.SetParent(statsPanel.transform, false);
             heroPortrait.preserveAspect = true;
             heroPortrait.raycastTarget = false;
-            SetRect(heroPortrait.rectTransform, new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(84, 94), new Vector2(-171, -1));
+            SetRect(heroPortrait.rectTransform, new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(83, 83), new Vector2(-173, 0));
             stats = AddText(statsPanel.transform, string.Empty, 16, new Vector2(55, 25), new Vector2(302, 24),
                 new Color(.88f, .81f, .67f), TextAnchor.MiddleLeft);
             healthText = AddText(statsPanel.transform, "", 14, new Vector2(55, -15), new Vector2(286, 20), Color.white, TextAnchor.MiddleCenter);
@@ -328,9 +343,26 @@ namespace Darkfall.UI
 
             interactionPrompt = Panel("Interaction Prompt", hud.transform, Color.clear);
             DarkFantasyHudSkin.Apply(interactionPrompt.GetComponent<Image>(), DarkFantasyHudSkin.Prompt);
-            SetRect(interactionPrompt.GetComponent<RectTransform>(), new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(360, 52), new Vector2(0, 120));
-            interactionHint = AddText(interactionPrompt.transform, "", 15, Vector2.zero, new Vector2(320, 26),
+            SetRect(interactionPrompt.GetComponent<RectTransform>(), new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(590, 52), new Vector2(0, 120));
+            interactionHint = AddText(interactionPrompt.transform, "", 15, Vector2.zero, new Vector2(550, 36),
                 new Color(.94f, .81f, .52f), TextAnchor.MiddleCenter);
+
+            if (Application.isMobilePlatform)
+            {
+                var action = AddButton(hud.transform, "ДЕЙСТВИЕ", Vector2.zero, new Vector2(328, 72),
+                    () => game.Interact());
+                var alternate = AddButton(hud.transform, "ВЫБОР", Vector2.zero, new Vector2(328, 72),
+                    () => game.Interact(true));
+                SetRect(action.GetComponent<RectTransform>(), Vector2.right, Vector2.right,
+                    new Vector2(328, 72), new Vector2(-190, 185));
+                SetRect(alternate.GetComponent<RectTransform>(), Vector2.right, Vector2.right,
+                    new Vector2(328, 72), new Vector2(-190, 266));
+                touchPrimary = action.GetComponentInChildren<Text>();
+                touchAlternate = alternate.GetComponentInChildren<Text>();
+                touchPrimary.fontSize = touchAlternate.fontSize = 16;
+                action.SetActive(false);
+                alternate.SetActive(false);
+            }
 
             var minimapFrame = Panel("Minimap Frame", hud.transform, Color.clear);
             DarkFantasyHudSkin.Apply(minimapFrame.GetComponent<Image>(), DarkFantasyHudSkin.Minimap);
@@ -647,14 +679,14 @@ namespace Darkfall.UI
             heroCards[index] = cardImage;
             SetRect(card.GetComponent<RectTransform>(), new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(360, 690), position);
 
-            var portrait = new GameObject("Animated Hero", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            var portrait = new GameObject("Hero Portrait", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
             portrait.transform.SetParent(card.transform, false);
-            portrait.sprite = DirectionalSpriteAtlas.HeroPortrait(heroClass);
+            portrait.sprite = ChapterArt.Portrait(heroClass);
             portrait.preserveAspect = true;
             portrait.raycastTarget = false;
-            var portraitWidth = heroClass == HeroClass.Mage ? 360f : 340f;
-            SetRect(portrait.rectTransform, new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(portraitWidth, 430), new Vector2(0, 92));
-            portrait.gameObject.AddComponent<UIHeroIdleAnimator>().Initialize(heroClass, phase * .17f);
+            SetRect(portrait.rectTransform, new Vector2(.5f, .5f), new Vector2(.5f, .5f),
+                new Vector2(330, 449), new Vector2(0, 105));
+            AddDivider(card.transform, -128, 284);
 
             AddText(card.transform, definition.displayName.ToUpperInvariant(), 28, new Vector2(0, -157), new Vector2(320, 42),
                 new Color(.92f, .84f, .7f), TextAnchor.MiddleCenter);
@@ -776,10 +808,15 @@ namespace Darkfall.UI
         private void Refresh()
         {
             if (stats == null || game == null || game.Player == null || game.Inventory == null) return;
-            stats.text = $"{game.Player.Hero.displayName}   •   ГЛУБИНА {game.Depth}   •   ВРАГИ {EnemyController.Count}   •   {game.Gold} ЗОЛ.";
-            heroPortrait.sprite = DirectionalSpriteAtlas.HeroPortrait(game.Player.Hero.heroClass);
-            healthFill.fillAmount = game.Player.MaxHealth <= 0 ? 0 : game.Player.Health / game.Player.MaxHealth;
-            healthText.text = $"{game.Player.Health:0} / {game.Player.MaxHealth:0}";
+            stats.text = $"ГЛУБИНА {game.Depth}    ·    ВРАГОВ {EnemyController.Count}    ·    {game.Gold} ЗОЛ.";
+            heroPortrait.sprite = ChapterArt.Portrait(game.Player.Hero.heroClass, true);
+            var fraction = game.Player.MaxHealth <= 0 ? 0 : game.Player.Health / game.Player.MaxHealth;
+            if (trackedHero != game.Player || fraction > healthLoss.fillAmount) healthLoss.fillAmount = fraction;
+            else if (fraction < healthFill.fillAmount) lossAt = Time.time + .22f;
+            trackedHero = game.Player;
+            healthFill.fillAmount = fraction;
+            healthText.text = $"{game.Player.Health:0} / {game.Player.MaxHealth:0}" +
+                (game.Player.Barrier > 0 ? $"    <color=#B9E6EE>ЩИТ {game.Player.Barrier:0}</color>" : "");
             var abilityRemaining = game.Player.AbilityCooldownRemaining;
             var abilityReady = abilityRemaining <= .05f;
             if (abilityText != null)
@@ -807,7 +844,9 @@ namespace Darkfall.UI
                 if (instance != null) quickSlotIcons[i].sprite = RuntimeItemIcons.Get(instance);
             }
             EnemyController activeBoss = null;
-            foreach (var enemy in EnemyController.Snapshot()) if (enemy != null && enemy.IsBoss) { activeBoss = enemy; break; }
+            var living = EnemyController.Living;
+            for (var i = 0; i < living.Count; i++)
+                if (living[i] != null && living[i].IsBoss) { activeBoss = living[i]; break; }
             bossBar.SetActive(activeBoss != null);
             if (activeBoss != null)
             {
@@ -841,14 +880,33 @@ namespace Darkfall.UI
             if (!string.IsNullOrEmpty(doorHint))
                 interactionHint.text = doorHint;
             else if (portalDistance <= 1.45f)
-                interactionHint.text = EnemyController.Count > 0
+                interactionHint.text = game.GuardianAlive ? "ПОБЕДИТЕ СТРАЖА ГЛУБИНЫ" : EnemyController.Count > 0
                     ? $"[E] СПУСТИТЬСЯ  ·  ВРАГОВ ОСТАНЕТСЯ {EnemyController.Count}"
                     : "[E] СПУСТИТЬСЯ ГЛУБЖЕ";
+            else if (game.Landmark != null && game.Landmark.InReach)
+                interactionHint.text = game.Landmark.Hint;
             else
                 interactionHint.text = chestDistance <= 1.35f
                     ? (EnemyController.FindNearest(game.Player.transform.position, 150f / 32f) == null ? "[E] ОТКРЫТЬ СУНДУК" : "СУНДУК НЕДОСТУПЕН В БОЮ")
                     : "";
-            interactionPrompt.SetActive(!string.IsNullOrEmpty(interactionHint.text));
+            var hasHint = !string.IsNullOrEmpty(interactionHint.text);
+            if (touchPrimary != null && hasHint)
+            {
+                var choice = string.IsNullOrEmpty(doorHint) && portalDistance > 1.45f &&
+                             game.Landmark != null && game.Landmark.InReach;
+                var interactive = interactionHint.text.StartsWith("[E] ");
+                touchPrimary.transform.parent.gameObject.SetActive(interactive);
+                touchAlternate.transform.parent.gameObject.SetActive(choice);
+                if (interactive) touchPrimary.text = choice ? game.Landmark.Primary : interactionHint.text.Substring(4);
+                if (choice) touchAlternate.text = game.Landmark.Alternate;
+                hasHint = !interactive;
+            }
+            else if (touchPrimary != null)
+            {
+                touchPrimary.transform.parent.gameObject.SetActive(false);
+                touchAlternate.transform.parent.gameObject.SetActive(false);
+            }
+            interactionPrompt.SetActive(hasHint);
         }
 
         private ItemInstance FindInventoryItem(string baseId)
@@ -986,6 +1044,20 @@ namespace Darkfall.UI
             var buttonText = AddText(buttonObject.transform, label,
                 Mathf.Clamp(Mathf.RoundToInt(dimensions.y * .32f), 15, 23), Vector2.zero,
                 dimensions - new Vector2(18, 12), Color.white, TextAnchor.MiddleCenter);
+            if (parent.name == "Title Navigation")
+            {
+                if (color.HasValue)
+                {
+                    image.sprite = DarkFantasySkin.Primary;
+                    buttonText.color = new Color(1f, .91f, .71f);
+                }
+                else
+                {
+                    image.color = new Color(1, 1, 1, .40f);
+                    buttonText.color = new Color(.85f, .81f, .72f);
+                }
+                buttonText.fontSize = color.HasValue ? 23 : 19;
+            }
             buttonText.font = boldFont;
             buttonText.fontStyle = FontStyle.Normal;
             return buttonObject;

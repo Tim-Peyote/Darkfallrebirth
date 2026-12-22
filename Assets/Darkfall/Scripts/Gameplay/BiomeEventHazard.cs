@@ -22,8 +22,10 @@ namespace Darkfall.Gameplay
 
         private void Update()
         {
-            player ??= FindFirstObjectByType<PlayerController>();
-            if (player == null) return;
+            var game = Darkfall.Core.GameManager.Instance;
+            if (game == null || game.IsPaused || game.Player == null) return;
+            player = game.Player;
+            if (!game.Dungeon.SharesCombatElevation(player.transform.position, transform.position)) return;
             var distance = Vector2.Distance(transform.position, player.transform.position);
             if (distance <= radius * 1.8f && Time.time >= nextTelegraph)
             {
@@ -40,8 +42,7 @@ namespace Darkfall.Gameplay
             }
             if (Time.time < nextTick || distance > radius) return;
             nextTick = Time.time + .5f;
-            player.TakeDamage(damage * .5f);
-            player.ApplyEnvironmentalStatus(kind, damage);
+            player.TakeEnvironmentalDamage(kind, damage * .5f, damage);
         }
     }
 }

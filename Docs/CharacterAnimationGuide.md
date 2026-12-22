@@ -2,14 +2,13 @@
 
 ## Runtime contract
 
-- Every authored hero frame is an independent 256×256 transparent PNG.
-- Runtime uses three canonical rows: `down`, `up` and `right`; left mirrors `right`.
-- Enemy 8×4 atlases register their reviewed right-facing row explicitly; generated sheets do not
-  share one universal side-row order.
-- Mirroring is allowed only while the pose remains readable with swapped weapon handedness.
-- Every direction owns one stable foot pivot shared by idle, walk, attack and hurt.
-- Directional silhouette scale is normalized in `DirectionalSpriteAtlas`; gameplay colliders never scale.
-- File order is `idle_1..4`, `walk_1..4`, `attack_1..3`, `hurt_1..2`.
+- Heroes have four authored views. Keep the left and right hands distinct. Each view loads four walk, three attack and two hit frames. Down, up and right have four idle frames, while left uses one static `idle.png`.
+- Hero textures import at up to 256 px. The source canvas can be larger. A single median height per view and per-frame foot registration preserve scale and ground contact. Gameplay collider sizes are independent.
+- Original enemy sheets use 8 columns and 4 rows. Register the canonical right-facing row in `DirectionalSpriteAtlas`. The two sides of each enemy use the same poses mirrored in the renderer.
+- The nine `creature-*` and three `boss-*` sheets use front, right and back rows. Each row has an idle, two opposing steps and a strike. Windup and hit feedback also use timing, tint and secondary effects. Boss cuts and pivots are measured separately in `BossFrame`.
+- Keep the body grounded when a weapon swings or a wing moves. Inspect the spitter and overhanging weapon overrides in the measurement script after changing an atlas.
+- From the project root, run `python3 Tools/ArtPipeline/measure_frames.py` with Python 3.10+, Pillow and NumPy to regenerate `Resources/Data/frame-metrics.json`. It reads source images without modifying them. Commit the manifest with the art and run `Darkfall > Validate Project`.
+- To rebuild the original sound cues, use `python3 Tools/ArtPipeline/synthesize_cues.py` with NumPy. This overwrites the 18 generated WAVs. Keep music and other effects separate.
 
 ## Walk-cycle contract
 

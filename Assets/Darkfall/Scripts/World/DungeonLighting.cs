@@ -41,7 +41,7 @@ namespace Darkfall.World
             // Unseen space must remain threatening. The player lobe and authored lamps lift the
             // primary light buffer well above this floor; the ambient only preserves a trace of
             // material and silhouette instead of revealing the entire viewport.
-            ambient.intensity = Mathf.Clamp(profile.AmbientIntensity - .045f, .205f, .265f);
+            ambient.intensity = Mathf.Clamp(profile.AmbientIntensity - .072f, .17f, .224f);
             // Ambient establishes the readable darkness floor. Occlusion belongs to the Nox-style
             // player lobe and authored point lights below; allowing a closed contour to shadow the
             // global fill turns an entire room into a black slab and creates the "floating wall" band.
@@ -52,7 +52,7 @@ namespace Darkfall.World
         {
             var lightObject = new GameObject($"Shadowed World Light {index}");
             lightObject.transform.SetParent(transform, false);
-            lightObject.transform.position = IsoWorld.Project(source.Position, .18f);
+            lightObject.transform.position = IsoWorld.Project(source.Position, .18f + dungeon.SurfaceHeight(source.Position));
             var light = lightObject.AddComponent<Light2D>();
             light.lightType = Light2D.LightType.Point;
             light.blendStyleIndex = 0;
@@ -174,12 +174,12 @@ namespace Darkfall.World
             // hard colour bands on wall modules.
             // The readable player aura is luminance contrast, not an orange colour wash.
             // Keep the broad pool close to neutral white and reserve warmth for the tiny core.
-            outerLight = ConfigureLocalPointLight(gameObject, new Color(1f, .98f, .94f, 1f),
-                .78f, 1.75f, 7.15f, false);
+            outerLight = ConfigureLocalPointLight(gameObject, new Color(.79f, .87f, .95f, 1f),
+                .64f, 1.24f, 6.7f, false);
             var nearObject = new GameObject("Near Soft Fill Light");
             nearObject.transform.SetParent(transform, false);
-            nearLight = ConfigureLocalPointLight(nearObject, new Color(1f, .96f, .90f, 1f),
-                .76f, .82f, 3.25f, true);
+            nearLight = ConfigureLocalPointLight(nearObject, new Color(1f, .91f, .78f, 1f),
+                .78f, .78f, 3.2f, true);
 
             var coreObject = new GameObject("Warm Light Core");
             coreObject.transform.SetParent(transform, false);

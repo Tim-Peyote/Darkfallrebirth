@@ -128,7 +128,10 @@ namespace Darkfall.UI
                 SetArea(detailsPanel.GetComponent<RectTransform>(), new Vector2(.02f, .02f), new Vector2(.98f, .47f), Vector2.zero, Vector2.zero);
                 detailsIcon.rectTransform.sizeDelta = new Vector2(88, 88);
                 detailsIcon.rectTransform.anchoredPosition = new Vector2(0, -55);
-                SetArea(details.rectTransform, new Vector2(.06f, .05f), new Vector2(.94f, .65f), Vector2.zero, Vector2.zero);
+                details.resizeTextForBestFit = true;
+            details.resizeTextMinSize = 14;
+            details.resizeTextMaxSize = 18;
+            SetArea(details.rectTransform, new Vector2(.06f, .05f), new Vector2(.94f, .65f), Vector2.zero, Vector2.zero);
             }
             else
             {
@@ -136,7 +139,10 @@ namespace Darkfall.UI
                 SetArea(detailsPanel.GetComponent<RectTransform>(), new Vector2(.02f, .02f), new Vector2(.98f, .70f), Vector2.zero, Vector2.zero);
                 detailsIcon.rectTransform.sizeDelta = new Vector2(112, 112);
                 detailsIcon.rectTransform.anchoredPosition = new Vector2(0, -72);
-                SetArea(details.rectTransform, new Vector2(.06f, .05f), new Vector2(.94f, .70f), Vector2.zero, Vector2.zero);
+                details.resizeTextForBestFit = true;
+            details.resizeTextMinSize = 14;
+            details.resizeTextMaxSize = 18;
+            SetArea(details.rectTransform, new Vector2(.06f, .05f), new Vector2(.94f, .70f), Vector2.zero, Vector2.zero);
             }
             if (equipmentHero != null) equipmentHero.sprite = DirectionalSpriteAtlas.HeroPortrait(game.Player.Hero.heroClass);
             RefreshCharacterSummary();
@@ -437,15 +443,33 @@ namespace Darkfall.UI
         {
             if (item == null) return;
             var stats = "";
-            AddStat(ref stats, "Урон", item.damage);
-            AddStat(ref stats, "Защита", item.defense);
-            AddStat(ref stats, "Здоровье", item.maxHp);
-            AddStat(ref stats, "Скорость", item.moveSpeed, "%");
-            AddStat(ref stats, "Скорость атаки", item.attackSpeed, "%");
-            AddStat(ref stats, "Крит", item.crit, "%");
-            AddStat(ref stats, "Радиус атаки", item.attackRadius);
-            AddStat(ref stats, "Огонь", item.fire);
-            AddStat(ref stats, "Лёд", item.ice);
+            var canEquip = game.Inventory.PreviewEquip(item, game.Player, out var slot, out var current, out var offHand);
+            var compare = canEquip && (current != null || offHand != null);
+            void Stat(string label, Func<ItemInstance, float> value, string suffix = "")
+            {
+                var bonus = value(item);
+                var removed = (current == null ? 0f : value(current)) + (offHand == null ? 0f : value(offHand));
+                if (Mathf.Abs(bonus) < .01f && Mathf.Abs(removed) < .01f) return;
+                var delta = bonus - removed;
+                stats += $"{label}  {bonus:0.#}{suffix}";
+                if (compare && Mathf.Abs(delta) >= .01f)
+                {
+                    var color = delta > 0 ? "#93C797" : "#EF8978";
+                    stats += $"  <color={color}>({delta:+0.#;-0.#;0}{suffix})</color>";
+                }
+                stats += "\n";
+            }
+            Stat("Урон", x => x.damage);
+            Stat("Защита", x => x.defense);
+            Stat("Здоровье", x => x.maxHp);
+            Stat("Скорость", x => x.moveSpeed, "%");
+            Stat("Скорость атаки", x => x.attackSpeed, "%");
+            Stat("Крит", x => x.crit, "%");
+            Stat("Радиус атаки", x => x.attackRadius);
+            Stat("Огонь", x => x.fire);
+            Stat("Лёд", x => x.ice);
+            var comparison = compare ? "\n<color=#D7BC82>СМЕНА · " +
+                EquipmentNames[slot].Replace('\n', ' ') + (offHand != null ? " И ВТОРАЯ РУКА" : "") + "</color>" : "";
             var affixes = item.affixes == null || item.affixes.Length == 0 ? "" : "\n" + string.Join("\n", item.affixes);
             var rarityColor = ColorUtility.ToHtmlStringRGB(item.Color);
             var grip = InventorySystem.GripName(item);
@@ -456,7 +480,7 @@ namespace Darkfall.UI
                     : $"\n<color=#E45F55><b>НЕ ДЛЯ ВАШЕГО КЛАССА</b> · {LocalizedClass(item.requiredClass)}</color>";
             details.text = $"<color=#{rarityColor}><b>{item.name}</b></color>\n" +
                            $"Уровень {item.itemLevel}  •  {RarityName(item.rarity)}  •  {KindName(item.kind)}" +
-                           (string.IsNullOrEmpty(grip) ? "" : $"  •  {grip}") + $"\n\n{item.description}" + classLine +
+                           (string.IsNullOrEmpty(grip) ? "" : $"  •  {grip}") + $"\n\n{item.description}" + classLine + comparison +
                            (string.IsNullOrEmpty(stats) ? "" : "\n\n<color=#D7BC82>ХАРАКТЕРИСТИКИ</color>\n" + stats.TrimEnd()) + affixes +
                            (item.quantity > 1 ? $"\nКоличество: {item.quantity}" : "");
             details.color = new Color(.88f, .86f, .81f);
@@ -473,11 +497,6 @@ namespace Darkfall.UI
             details.text = "Выберите предмет.\n\nЛКМ — осмотреть\nДвойной клик — использовать\nПКМ — действия\nПеретаскивание — переместить";
             details.color = new Color(.62f, .60f, .56f);
             if (detailsIcon != null) detailsIcon.gameObject.SetActive(false);
-        }
-
-        private static void AddStat(ref string text, string name, float value, string suffix = "")
-        {
-            if (Mathf.Abs(value) > .01f) text += $"+{value:0.#} {name}{suffix}\n";
         }
 
         private ItemInstance FindBackpackItem(string baseId)
@@ -643,6 +662,9 @@ namespace Darkfall.UI
             SetRect(detailsIcon.rectTransform, new Vector2(.5f,1), new Vector2(.5f,1), new Vector2(132, 132), new Vector2(0, -88));
             details = AddText(detailsPanel.transform, "Выберите предмет.\n\nЛКМ — осмотреть\nДвойной клик — использовать\nПКМ — действия\nПеретаскивание — переместить", 18,
                 TextAnchor.UpperLeft);
+            details.resizeTextForBestFit = true;
+            details.resizeTextMinSize = 14;
+            details.resizeTextMaxSize = 18;
             SetArea(details.rectTransform, new Vector2(.06f, .05f), new Vector2(.94f, .74f), Vector2.zero, Vector2.zero);
             var close = MakeButton(window.transform, "ЗАКРЫТЬ  [I / TAB]", Toggle);
             SetRect(close.GetComponent<RectTransform>(), new Vector2(1,0), new Vector2(1,0), new Vector2(270, 50), new Vector2(-165, 78));

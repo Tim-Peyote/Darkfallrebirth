@@ -57,6 +57,13 @@ namespace Darkfall.Editor
             EditorApplication.isPlaying = true;
         }
 
+        public static void CaptureBatch()
+        {
+            if (!Application.isBatchMode) throw new InvalidOperationException("Use the menu in the editor.");
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/Scenes/Main.unity");
+            RequestCapture();
+        }
+
         [MenuItem("Darkfall/Visual Audit/Main Menu")]
         private static void RequestCapture()
         {
@@ -124,7 +131,9 @@ namespace Darkfall.Editor
             {
                 WriteReport();
                 SessionState.SetBool(ActiveKey, false);
-                EditorApplication.isPlaying = false;
+                EditorApplication.update -= Tick;
+                if (Application.isBatchMode) EditorApplication.Exit(Issues.Count > 0 ? 2 : 0);
+                else EditorApplication.isPlaying = false;
                 return;
             }
             TransitionToPage(page);

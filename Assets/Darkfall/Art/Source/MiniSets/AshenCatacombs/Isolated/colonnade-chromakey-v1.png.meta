@@ -160,7 +160,8 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      colonnade-chromakey-v1_0: 1902290518773799825
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

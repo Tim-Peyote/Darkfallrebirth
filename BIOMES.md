@@ -24,13 +24,21 @@ The four late-game chapters each own a 12-prop atlas: lantern, altar, urn, cryst
 
 After depth 50 the five visual chapters repeat while gameplay scaling continues. Boss definitions currently cycle through the three catalogued bosses.
 
+## Layout and landmark choices
+
+| Chapter | Route | E | Shift+E |
+|---|---|---|---|
+| Ashen Catacombs | Branching crypt with side vaults | Barrier | Gold and awakened skeletons |
+| Ember Vaults | Two foundry aisles with cross-links and service bays | Cool the channels | Damage bonus for 30 s |
+| Drowned Crypt | Staggered islands and crossings | Drain the channels | Speed bonus for 30 s |
+| Charnel Gardens | A ring and branching groves | Cleanse and heal | Life steal for 20 s |
+| Obsidian Sanctum | Paired chapels and a central crossing | Survey the floor and exit | Invisibility for 12 s |
+
+Each landmark grants one choice for the current floor. On touch devices the two choices appear as buttons. A rotating nine-floor encounter schedule selects shrines, ossuaries, elite arenas and a mimic lair. The tenth floor uses a separate arena with a locked exit.
+
 ## Extension contract
 
-Biome selection for layout lives in `DungeonLayoutStrategies.ForDepth`; visual selection lives in
-`DungeonVisualProfile.ForDepth`. A layout strategy emits the logical plan before shared repair,
-set-piece, tile, population and validation passes. Ashen Catacombs already use their own branching
-crypt strategy; later chapters remain on the compatible room/corridor strategy until their roadmap
-stage is reached.
+`DungeonLayoutStrategies.ForDepth` selects the logical layout and `DungeonVisualProfile.ForDepth` selects the art. Ashen Catacombs uses the branching crypt strategy. The other four route builders live in `ChapterLayouts`. Each plan goes through repair, set-piece placement, contouring, population and validation.
 
 Each visual profile owns its floor and wall resource paths, palette, contact shadow, fire colour,
 decor tint, decor pools, light spacing and decor density. `DungeonView` consumes the profile without

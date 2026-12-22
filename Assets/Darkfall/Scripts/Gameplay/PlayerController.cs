@@ -21,7 +21,14 @@ namespace Darkfall.Gameplay
         private HeroDefinition hero;
         private DungeonData dungeon;
         private SpriteRenderer spriteRenderer;
+        private SpriteRenderer silhouette;
+        private float silhouetteAlpha;
         private float nextAttack;
+        private EnemyController pendingStrike;
+        private float strikeAt;
+        private float attackDuration = .24f;
+        private float walkTime;
+        private int lastFoot;
         private float abilityReadyAt;
         private float shieldUntil;
         private float damageInvulnerableUntil;
@@ -40,10 +47,8 @@ namespace Darkfall.Gameplay
         private ActiveDebuff hazardDebuff;
         private float hazardVfxUntil;
         private string directionalSheet;
-        private float visualScale = 1f;
         private Vector2 cameraMotionOffset;
-        private float cameraStepPhase;
-        private float cameraBaseOrthographicSize;
+
 
         public float Health { get; private set; }
         public float MaxHealth => hero.maxHealth + EquipmentStat(item => item.maxHp);
@@ -78,7 +83,6 @@ namespace Darkfall.Gameplay
             dungeon = data;
             Health = carriedHealth.HasValue ? Mathf.Clamp(carriedHealth.Value, 0f, MaxHealth) : MaxHealth;
             gameplayCamera = Camera.main;
-            if (gameplayCamera != null) cameraBaseOrthographicSize = gameplayCamera.orthographicSize;
             visual = new GameObject("Animated Visual").transform;
             visual.SetParent(transform, false);
             spriteRenderer = visual.gameObject.AddComponent<SpriteRenderer>();
@@ -86,13 +90,20 @@ namespace Darkfall.Gameplay
             spriteRenderer.color = Color.white;
             spriteRenderer.sortingOrder = 20;
             DarkfallRenderMaterials.MakeLit(spriteRenderer);
-            // The source sheets have deliberately different transparent gutters and silhouette
-            // heights. A single transform scale made the rogue visibly undersized and caused the
-            // apparent size to jump when a directional frame changed.
-            visualScale = hero.heroClass == HeroClass.Rogue ? 1.38f :
-                hero.heroClass == HeroClass.Warrior ? .96f : 1f;
-            visual.localScale = Vector3.one * visualScale;
+            if (gameplayCamera != null)
+            {
+                var origin = IsoWorld.Project(transform.position, dungeon.SurfaceHeight(transform.position));
+                gameplayCamera.transform.position = new Vector3(origin.x, origin.y, -10f);
+            }
+            CombatVfx.AttachFootShadow(visual, 1f);
             visual.gameObject.AddComponent<IsoVisual>().Initialize(transform, 0f, 1000);
+            // This overlay follows the same pose and pivot, just above the monsters and below fog.
+            var outline = new GameObject("Obscured hero");
+            outline.transform.SetParent(visual, false);
+            silhouette = outline.AddComponent<SpriteRenderer>();
+            silhouette.sortingOrder = 29400;
+            silhouette.enabled = false;
+            DarkfallRenderMaterials.MakeEmissive(silhouette);
             directionalSheet = hero.heroClass == HeroClass.Mage ? "mage-v2" :
                 hero.heroClass == HeroClass.Warrior ? "warrior-v2" : "rogue-v2";
             gameObject.AddComponent<CircleCollider2D>().radius = 0.45f;
@@ -113,15 +124,24 @@ namespace Darkfall.Gameplay
         private void Update()
         {
             if (GameManager.Instance == null || GameManager.Instance.IsPaused) return;
-            if (IsStunned) return;
-            var input = GameInput.Move;
-            UpdateFacing(input);
-            Move(input);
             UpdateFloorHazard();
+            if (Health <= 0) return;
+            if (IsStunned)
+            {
+                pendingStrike = null;
+                attackAnimationUntil = 0f;
+                actualVelocity = Vector2.zero;
+                Animate();
+                return;
+            }
+            var input = GameInput.Move;
+            if (!IsAttacking) UpdateFacing(input);
+            Move(input);
+            if (pendingStrike != null && Time.time >= strikeAt) ResolveStrike();
+            if (GameInput.ConsumeAbility() || (hero.heroClass == HeroClass.Rogue && GameInput.RogueDashPressed))
+                UseAbility();
+            if (Time.time >= nextAttack && !IsAttacking && !IsTakingHit) Attack();
             Animate();
-            if (Time.time >= nextAttack) Attack();
-            if (GameInput.ConsumeAbility()) UseAbility();
-            if (hero.heroClass == HeroClass.Rogue && GameInput.RogueDashPressed) UseAbility();
         }
 
         private void UpdateFloorHazard()
@@ -130,8 +150,7 @@ namespace Darkfall.Gameplay
             if (!dungeon.TryGetHazardAt(transform.position, out var hazard) || hazard.DamagePerSecond <= 0f) return;
             const float interval = .5f;
             nextHazardTick = Time.time + interval;
-            TakeDamage(hazard.DamagePerSecond * interval);
-            ApplyHazardDebuff(hazard.Kind, hazard.DamagePerSecond);
+            TakeEnvironmentalDamage(hazard.Kind, hazard.DamagePerSecond * interval, hazard.DamagePerSecond);
         }
 
         private void ApplyHazardDebuff(DungeonHazardKind kind, float damagePerSecond)
@@ -174,9 +193,11 @@ namespace Darkfall.Gameplay
             GameManager.Instance.NotifyStatsChanged();
         }
 
-        public void ApplyEnvironmentalStatus(DungeonHazardKind kind, float damagePerSecond)
+        public void TakeEnvironmentalDamage(DungeonHazardKind kind, float amount, float damagePerSecond)
         {
-            ApplyHazardDebuff(kind, damagePerSecond);
+            var factor = kind == DungeonHazardKind.Lava || kind == DungeonHazardKind.EmberSeep
+                ? 1f - FireResistance / 100f : 1f;
+            if (TakeDamage(amount * factor)) ApplyHazardDebuff(kind, damagePerSecond * factor);
         }
 
         private static StatusVisualStyle HazardStatusStyle(DungeonHazardKind kind)
@@ -207,42 +228,42 @@ namespace Darkfall.Gameplay
             if (gameplayCamera == null) return;
             var target = IsoWorld.Project((Vector2)transform.position) +
                          Vector2.up * (dungeon != null ? dungeon.SurfaceHeight(transform.position) : 0f);
-            var deltaTime = Time.unscaledDeltaTime;
-            var cameraCanMove = GameManager.Instance == null || (!GameManager.Instance.IsPaused && !IsStunned);
-            var movementAmount = cameraCanMove
-                ? Mathf.Clamp01(actualVelocity.magnitude / Mathf.Max(.01f, hero.speed))
-                : 0f;
-            cameraStepPhase += deltaTime * Mathf.Lerp(1.05f, 8.2f, movementAmount);
-
-            // A restrained aim lead gives the player a little more space to read danger. The
-            // low-frequency idle motion and velocity-aligned footfall sway keep the view alive
-            // without turning navigation or cursor aiming into handheld-camera noise.
-            var aimLead = IsoWorld.ProjectDirection(facingDirection.normalized) * .18f;
-            var breathWave = Mathf.Sin(Time.unscaledTime * 1.18f);
-            var breath = Vector2.up * (breathWave * .024f);
-            var projectedMotion = actualVelocity.sqrMagnitude > .001f
-                ? IsoWorld.ProjectDirection(actualVelocity.normalized).normalized
-                : Vector2.right;
-            var stepSide = new Vector2(-projectedMotion.y, projectedMotion.x) *
-                           (Mathf.Sin(cameraStepPhase) * .038f * movementAmount);
-            var stepLift = Vector2.up * (Mathf.Abs(Mathf.Cos(cameraStepPhase)) * .024f * movementAmount);
-            var desiredMotionOffset = aimLead + breath + stepSide + stepLift;
-            cameraMotionOffset = Vector2.Lerp(cameraMotionOffset, desiredMotionOffset,
-                1f - Mathf.Exp(-6.5f * deltaTime));
+            // Keep the orthographic pixel scale stable. Track motion, without per-frame zoom.
+            if (GameManager.Instance != null && GameManager.Instance.IsPaused) return;
+            UpdateSilhouette(target);
+            var lead = IsoWorld.ProjectDirection(actualVelocity) * .06f;
+            cameraMotionOffset = Vector2.Lerp(cameraMotionOffset, Vector2.ClampMagnitude(lead, .30f),
+                1f - Mathf.Exp(-6.5f * Time.deltaTime));
             target += cameraMotionOffset;
             var current = gameplayCamera.transform.position;
             gameplayCamera.transform.position = Vector3.Lerp(current, new Vector3(target.x, target.y, -10),
-                1f - Mathf.Exp(-9f * deltaTime));
+                1f - Mathf.Exp(-10f * Time.deltaTime));
+        }
 
-            // A tiny optical pulse is perceived as breathing rather than camera shake. Walking
-            // nudges the framing closer and adds a much smaller stride pulse; both are heavily
-            // damped so the isometric geometry remains stable and readable.
-            if (cameraBaseOrthographicSize <= 0f) cameraBaseOrthographicSize = gameplayCamera.orthographicSize;
-            var breathZoom = breathWave * .025f;
-            var strideZoom = Mathf.Sin(cameraStepPhase * 2f) * .012f * movementAmount;
-            var desiredSize = cameraBaseOrthographicSize + breathZoom - movementAmount * .045f + strideZoom;
-            gameplayCamera.orthographicSize = Mathf.Lerp(gameplayCamera.orthographicSize, desiredSize,
-                1f - Mathf.Exp(-3.5f * deltaTime));
+        private void UpdateSilhouette(Vector2 foot)
+        {
+            var order = IsoWorld.SortingOrder(transform.position, 1020);
+            var occluded = false;
+            var actors = EnemyController.Living;
+            for (var i = 0; i < actors.Count; i++)
+            {
+                var actor = actors[i];
+                if (actor == null || !actor.isActiveAndEnabled) continue;
+                var point = (Vector2)actor.transform.position;
+                if ((point - (Vector2)transform.position).sqrMagnitude > 11f ||
+                    IsoWorld.SortingOrder(point, actor.IsBoss ? 1025 : 1015) < order) continue;
+                var diff = foot - IsoWorld.Project(point) - Vector2.up * dungeon.SurfaceHeight(point);
+                if (Mathf.Abs(diff.x) > (actor.IsBoss ? .90f : .38f) || diff.y < -.24f ||
+                    diff.y > (actor.IsBoss ? 1.06f : .55f)) continue;
+                occluded = true;
+                break;
+            }
+            if (!occluded && silhouetteAlpha <= 0f) return;
+            silhouetteAlpha = Mathf.MoveTowards(silhouetteAlpha, occluded ? .78f : 0f, 10f * Time.deltaTime);
+            silhouette.enabled = silhouetteAlpha > 0;
+            silhouette.sprite = spriteRenderer.sprite;
+            silhouette.flipX = spriteRenderer.flipX;
+            silhouette.color = new Color(1f, .87f, .64f, silhouetteAlpha * spriteRenderer.color.a);
         }
 
         private void UpdateFacing(Vector2 movement)
@@ -250,7 +271,7 @@ namespace Darkfall.Gameplay
             if (gameplayCamera != null && Input.mousePresent && !Application.isMobilePlatform)
             {
                 var mouse = gameplayCamera.ScreenToWorldPoint(Input.mousePosition);
-                var logicalMouse = IsoWorld.Unproject(mouse);
+                var logicalMouse = IsoWorld.Unproject((Vector2)mouse - Vector2.up * dungeon.SurfaceHeight(transform.position));
                 var aim = logicalMouse - (Vector2)transform.position;
                 if (aim.sqrMagnitude > .16f)
                 {
@@ -285,25 +306,33 @@ namespace Darkfall.Gameplay
         {
             if (visual == null) return;
             var moving = actualVelocity.sqrMagnitude > .01f;
-            var motion = IsTakingHit ? CharacterMotion.Hit : IsAttacking ? CharacterMotion.Attack :
+            if (moving)
+            {
+                walkTime = Mathf.Repeat(walkTime + actualVelocity.magnitude * Time.deltaTime / 3.2f, .5f);
+                var foot = walkTime < .25f ? 0 : 1;
+                if (foot != lastFoot)
+                {
+                    lastFoot = foot;
+                    var biome = (GameManager.Instance.Depth - 1) / 10 % 5;
+                    GameManager.Instance.Audio.PlayEffect(biome == 2 ? "StepWet" : biome == 1 ? "StepMetal" :
+                        foot == 0 ? "StepStoneA" : "StepStoneB", .26f);
+                }
+            }
+            var motion = IsAttacking ? CharacterMotion.Attack : IsTakingHit ? CharacterMotion.Hit :
                 moving ? CharacterMotion.Walk : CharacterMotion.Idle;
-            var animationTime = IsTakingHit ? Time.time - (hitAnimationUntil - .22f) :
-                IsAttacking ? Time.time - (attackAnimationUntil - .24f) : Time.time;
-            var visualFacing = IsoWorld.ProjectDirection(facingDirection).normalized;
+            var animationTime = IsAttacking ? Mathf.Max(0, .24f * (1f - (attackAnimationUntil - Time.time) / attackDuration)) :
+                IsTakingHit ? Mathf.Max(0, Time.time - (hitAnimationUntil - .22f)) : moving ? walkTime : Time.time;
+            var visualFacing = IsoWorld.ProjectDirection(motion == CharacterMotion.Walk ? actualVelocity : facingDirection).normalized;
             spriteFacingDirection = DirectionalSpriteAtlas.StabilizeFourWay(visualFacing, spriteFacingDirection);
             var directional = DirectionalSpriteAtlas.Get(directionalSheet, spriteFacingDirection, motion, animationTime, out var flipX);
             if (directional != null)
             {
                 spriteRenderer.sprite = directional;
                 spriteRenderer.flipX = flipX;
-                visual.localScale = Vector3.one * (visualScale *
-                    DirectionalSpriteAtlas.HeroDirectionScale(directionalSheet, spriteFacingDirection));
-                visual.localPosition = Vector3.zero;
-                visual.localRotation = Quaternion.identity;
+                spriteRenderer.color = IsInvisible ? new Color(.76f, .86f, .96f, .44f) :
+                    IsTakingHit ? new Color(1f, .61f, .51f) : Color.white;
                 return;
             }
-            var bob = Mathf.Sin(Time.time * (moving ? 11f : 3f)) * (moving ? .055f : .018f);
-            visual.localPosition = new Vector3(0, bob, 0);
             visual.localRotation = Quaternion.Euler(0, 0, moving ? Mathf.Sin(Time.time * 11f) * 2.2f : 0);
             spriteRenderer.flipX = facingDirection.x < -.05f;
         }
@@ -311,11 +340,25 @@ namespace Darkfall.Gameplay
         private void Attack()
         {
             var target = EnemyController.FindNearest(transform.position, AttackRange);
-            if (target == null || !HasLineOfSight(target.transform.position)) return;
+            if (target == null) return;
             facingDirection = ((Vector2)target.transform.position - (Vector2)transform.position).normalized;
-            attackAnimationUntil = Time.time + .24f;
             var attackSpeedBonus = Mathf.Clamp(EquipmentStat(item => item.attackSpeed) / 100f, 0, .75f);
-            nextAttack = Time.time + hero.attackCooldown * (1f - attackSpeedBonus);
+            var cooldown = Mathf.Max(.06f, hero.attackCooldown * (1f - attackSpeedBonus));
+            nextAttack = Time.time + cooldown;
+            attackDuration = Mathf.Min(.24f, cooldown);
+            attackAnimationUntil = Time.time + attackDuration;
+            pendingStrike = target;
+            strikeAt = Time.time + attackDuration / 3f; // first strike pose
+        }
+
+        private void ResolveStrike()
+        {
+            var target = pendingStrike;
+            pendingStrike = null;
+            if (target == null || target.Health <= 0 || !target.isActiveAndEnabled ||
+                Vector2.Distance(transform.position, target.transform.position) > AttackRange ||
+                !HasLineOfSight(target.transform.position)) return;
+            facingDirection = ((Vector2)(target.transform.position - transform.position)).normalized;
             if (hero.heroClass == HeroClass.Mage)
             {
                 var direction = ((Vector2)(target.transform.position - transform.position)).normalized;
@@ -324,17 +367,18 @@ namespace Darkfall.Gameplay
                 return;
             }
 
-            if (target == null) return;
-            var damage = Damage * (Random.value < CriticalChance ? 2f : 1f);
-            target.TakeDamage(damage);
-            ApplyElementalEffects(target);
+            var critical = Random.value < CriticalChance;
+            if (target.TakeDamage(Damage * (critical ? 2f : 1f)))
+            {
+                BattleFeedback.Strike(transform.position, target.transform.position, critical, false);
+                ApplyElementalEffects(target);
+            }
             GameManager.Instance.Audio.PlayEffect(hero.heroClass == HeroClass.Warrior ? "sword" : "Dagger");
-            StartCoroutine(AttackFlash());
         }
 
         private void ApplyElementalEffects(EnemyController target)
         {
-            if (target == null) return;
+            if (target == null || target.Health <= 0) return;
             var fire = EquipmentStat(item => item.fire);
             if (fire > 0 && Random.value < .08f) target.ApplyDamageOverTime(Mathf.Max(1, fire * .3f), 6f, 1.2f);
             var ice = EquipmentStat(item => item.ice);
@@ -346,17 +390,11 @@ namespace Darkfall.Gameplay
             return dungeon != null && dungeon.HasLineOfSight(transform.position, target);
         }
 
-        private System.Collections.IEnumerator AttackFlash()
-        {
-            var original = spriteRenderer.color;
-            spriteRenderer.color = Color.white;
-            yield return new WaitForSeconds(0.08f);
-            if (spriteRenderer != null) spriteRenderer.color = original;
-        }
-
         private void UseAbility()
         {
             if (Time.time < abilityReadyAt) return;
+            pendingStrike = null;
+            attackDuration = .24f;
             attackAnimationUntil = Time.time + .24f;
             switch (hero.heroClass)
             {
@@ -374,6 +412,11 @@ namespace Darkfall.Gameplay
                         destination = step;
                     }
                     transform.position = destination;
+                    for (var i = 1; i < 4; i++)
+                    {
+                        var point = Vector2.Lerp(dashOrigin, destination, i * .25f);
+                        BattleFeedback.Burst(point, new Color(.55f, .32f, .98f), 4);
+                    }
                     CombatVfx.SpawnAfterimage(dashOrigin, CurrentSprite, new Color(.28f, .12f, .48f, .8f), facingDirection);
                     CombatVfx.SpawnAfterimage(destination, CurrentSprite, new Color(.72f, .38f, 1f, .72f), facingDirection);
                     CombatVfx.SpawnImpact(dashOrigin, ProjectileVisualStyle.Cursed, new Color(.4f, .16f, .72f), .72f);
@@ -384,6 +427,7 @@ namespace Darkfall.Gameplay
                     break;
                 case HeroClass.Warrior:
                     shieldUntil = Time.time + 4f;
+                    BattleFeedback.Burst(transform.position, new Color(.42f, .8f, 1f), 18, true);
                     CombatVfx.SpawnImpact(transform.position, ProjectileVisualStyle.Arcane, new Color(1f, .58f, .18f), 1.35f);
                     CombatVfx.SpawnStatus(transform, StatusVisualStyle.Ward, 4f, 1.45f);
                     abilityReadyAt = Time.time + 8f;
@@ -392,10 +436,11 @@ namespace Darkfall.Gameplay
                 default:
                     CombatVfx.SpawnImpact(transform.position, ProjectileVisualStyle.Arcane, new Color(.72f, .18f, 1f), 2.7f);
                     CombatVfx.SpawnStatus(transform, StatusVisualStyle.ArcaneCharge, .65f, 1.35f);
+                    CombatVfx.SpawnPulse(transform.position, new Color(.62f, .28f, .95f, .67f), 4f, .36f);
                     var enemies = EnemyController.Snapshot();
                     for (var i = 0; i < enemies.Count; i++)
                         if (enemies[i] != null &&
-                            dungeon.SharesCombatElevation(transform.position, enemies[i].transform.position) &&
+                            dungeon.HasLineOfSight(transform.position, enemies[i].transform.position) &&
                             Vector2.Distance(transform.position, enemies[i].transform.position) <= 4f)
                         {
                             enemies[i].TakeDamage(40f);
@@ -408,16 +453,18 @@ namespace Darkfall.Gameplay
             }
         }
 
-        public void TakeDamage(float rawDamage)
+        public bool TakeDamage(float rawDamage)
         {
-            if (DeveloperInvincible) return;
-            if (IsInvulnerable || Time.time < damageInvulnerableUntil) return;
+            if (Health <= 0 || rawDamage <= 0 || DeveloperInvincible || IsInvulnerable ||
+                Time.time < damageInvulnerableUntil) return false;
             if (barrier > 0)
             {
+                GameManager.Instance.Audio.PlayEffect("Ward", .61f);
+                CombatVfx.SpawnPulse(transform.position, new Color(.52f, .81f, .92f), .76f, .25f);
                 var absorbed = Mathf.Min(barrier, rawDamage);
                 barrier -= absorbed;
                 rawDamage -= absorbed;
-                if (rawDamage <= 0) { GameManager.Instance.NotifyStatsChanged(); return; }
+                if (rawDamage <= 0) { GameManager.Instance.NotifyStatsChanged(); return false; }
             }
             var defense = Defense + (Time.time < shieldUntil ? 15 : 0);
             Health = Mathf.Max(0, Health - Mathf.Max(1, rawDamage - defense));
@@ -426,6 +473,7 @@ namespace Darkfall.Gameplay
             GameManager.Instance.Audio.PlayEffect("heroes_hit");
             GameManager.Instance.NotifyStatsChanged();
             if (Health <= 0) GameManager.Instance.GameOver();
+            return Health > 0;
         }
 
         public void AddBarrier(float amount)
@@ -437,6 +485,7 @@ namespace Darkfall.Gameplay
         public void ApplyDebuff(float duration, float damage = 1, float speed = 1, float defense = 1, bool stunned = false)
         {
             var frozen = !stunned && speed <= .35f;
+            if (frozen) duration *= 1f - IceResistance / 100f;
             var label = stunned ? "ОГЛУШЕНИЕ" : frozen ? "ЗАМОРОЗКА" : speed < .999f ? "ЗАМЕДЛЕНИЕ" :
                 defense < .999f ? "УЯЗВИМОСТЬ" : damage < .999f ? "СЛАБОСТЬ" : "ПРОКЛЯТИЕ";
             var debuff = new ActiveDebuff
@@ -459,6 +508,11 @@ namespace Darkfall.Gameplay
             debuff.routine = StartCoroutine(DamageOverTime(debuff, damage, duration, interval));
             CombatVfx.SpawnStatus(transform, StatusVisualStyle.Poison, duration, .9f);
             GameManager.Instance.NotifyStatsChanged();
+        }
+
+        public void ClearEnvironmentalStatus()
+        {
+            if (hazardDebuff != null) RemoveDebuff(hazardDebuff);
         }
 
         public void ClearNegativeEffects()
@@ -556,17 +610,21 @@ namespace Darkfall.Gameplay
         {
             var label = invisible ? "НЕВИДИМОСТЬ" : invulnerable ? "НЕУЯЗВИМОСТЬ" : vampirism ? "ВАМПИРИЗМ" :
                 damage > 1.001f ? "УСИЛЕНИЕ" : speed > 1.001f ? "УСКОРЕНИЕ" : defense > 1.001f ? "ЗАЩИТА" : "ЭФФЕКТ";
-            var state = new ActiveTimedState { label = label, expiresAt = Time.time + duration };
+            var state = new ActiveTimedState
+            {
+                label = label, expiresAt = Time.time + duration,
+                invisible = invisible, invulnerable = invulnerable, vampirism = vampirism
+            };
             timedStates.Add(state);
             DamageMultiplier *= damage; SpeedMultiplier *= speed; DefenseMultiplier *= defense;
             IsInvisible |= invisible; IsInvulnerable |= invulnerable; Vampirism |= vampirism;
             GameManager.Instance.NotifyStatsChanged();
             yield return new WaitForSeconds(duration);
             DamageMultiplier /= damage; SpeedMultiplier /= speed; DefenseMultiplier /= defense;
-            if (invisible) IsInvisible = false;
-            if (invulnerable) IsInvulnerable = false;
-            if (vampirism) Vampirism = false;
             timedStates.Remove(state);
+            if (invisible) IsInvisible = timedStates.Exists(active => active.invisible);
+            if (invulnerable) IsInvulnerable = timedStates.Exists(active => active.invulnerable);
+            if (vampirism) Vampirism = timedStates.Exists(active => active.vampirism);
             GameManager.Instance.NotifyStatsChanged();
         }
 
@@ -618,6 +676,7 @@ namespace Darkfall.Gameplay
 
         private sealed class ActiveTimedState
         {
+            public bool invisible, invulnerable, vampirism;
             public string label;
             public float expiresAt;
         }

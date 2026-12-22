@@ -335,7 +335,15 @@ TextureImporter:
     secondaryTextures: []
     spriteCustomMetadata:
       entries: []
-    nameFileIdTable: {}
+    nameFileIdTable:
+      ritual-guardian-idle-walk-alpha-v1_0: 5077318778728664301
+      ritual-guardian-idle-walk-alpha-v1_1: -807571326122535869
+      ritual-guardian-idle-walk-alpha-v1_2: 1023536898447751887
+      ritual-guardian-idle-walk-alpha-v1_3: -3226637565899256504
+      ritual-guardian-idle-walk-alpha-v1_4: 1760123842676220001
+      ritual-guardian-idle-walk-alpha-v1_5: -1827132494981273184
+      ritual-guardian-idle-walk-alpha-v1_6: -5904580741634614967
+      ritual-guardian-idle-walk-alpha-v1_7: -6210793335558437117
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

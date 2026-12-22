@@ -5,7 +5,7 @@ namespace Darkfall.World
 {
     public static class DungeonMiniSetMatcher
     {
-        public static void MatchAshenCatacombs(DungeonData dungeon, int seed)
+        public static void Match(DungeonData dungeon, int seed)
         {
             if (dungeon == null) return;
             var placed = 0;
