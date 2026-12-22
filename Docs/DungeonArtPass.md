@@ -4,7 +4,7 @@ The generator owns topology and semantics. Biome art only supplies compatible vi
 This keeps every chapter on one set of architectural rules while allowing a different material,
 silhouette and narrative language.
 
-## Runtime masonry in 1.1.1
+## Runtime masonry in 1.1.2
 
 `DungeonView.Masonry.cs` projects the same unit edges used for movement and line of sight.
 A change of direction, floor height, doorway or stair ends the current run. Tall bays use
@@ -21,9 +21,16 @@ with its floor.
 
 Atlas cells run from the top left in reading order. Ground paving sorts at −17, below
 hazard surfaces at −9. Raised paving sorts at 973, below upper hazards and stair treads at
-974. Keep both pairs separate. The four door states share the same 512 px frame with a
-pivot at (256, 128), derived from the fixed jambs. Preserve uniform scale to match the
-2:1 floor slope.
+974. Keep both pairs separate. Full masonry bays cover three cells. Clip the last
+bay in UV space to preserve stone size. The two leaves of a VaultGate rotate within a
+projected opening. The gate collider and the mesh use the same threshold. The retired
+four-state sheet lives under ArtSources/LegacyDungeonDoor.
+
+ChapterPaving supplies sixteen slabs in four material families. ChapterDepths uses
+four world-space projections for lava, water, roots and the star well. OpenSpan only
+lets lighting and fog rays cross enclosed water and the star well. Movement and combat
+still require a valid floor. Keep the animated mechanism separate from props so that
+the camera can fade a foreground pier without hiding the interaction.
 
 ## Order of generation
 

@@ -2,14 +2,15 @@
 
 ## Runtime contract
 
-- Each of the three heroes has an action atlas and an idle atlas in `Resources/Sprites/Directional`. The rows face down, right, left and up. Keep authored shield and weapon handedness on both sides.
-- Action columns 0–7 hold the ready stance, four strides, anticipation, contact and recovery from damage. Movement plays columns 1, 2, 4 and 3. The first strike pose coincides with the damage check or projectile launch.
+- Each of the three heroes has action, idle and strike atlases in `Resources/Sprites/Directional`. The original action and idle rows face down, right, left and up. Keep authored shield and weapon handedness on both sides.
+- Action columns 0–7 hold the ready stance, four strides, anticipation, contact and recovery from damage. Movement plays columns 1, 2, 4 and 3. The dedicated strike sheet uses six poses per row, facing down, right and up. Mirror the side row when facing left. The contact phase begins at 80 ms.
 - Each idle row has four poses. The character settles after 0.38 seconds and breathes on a ten-beat cycle. Store previews use the same poses with unscaled time and registered feet.
-- The six atlases contain 144 hero poses. Import them at native dimensions with bilinear filtering, no mipmaps, and the 2048 px upper limit. Recheck face, grip, boot and hem positions whenever changing the source. Collision stays in logical dungeon units.
+- The nine atlases contain 198 hero poses. Import them at native dimensions with bilinear filtering, no mipmaps, and the 2048 px upper limit. Recheck face, grip, boot and hem positions whenever changing the source. Collision stays in logical dungeon units.
 - Original enemy sheets use 8 columns and 4 rows. Register the canonical right-facing row in `DirectionalSpriteAtlas`. The two sides of each enemy use the same poses mirrored in the renderer.
 - The nine `creature-*` and three `boss-*` sheets use front, right and back rows. Each row has an idle, two opposing steps and a strike. Windup and hit feedback also use timing, tint and secondary effects. Boss cuts and pivots are measured separately in `BossFrame`.
 - Keep the body grounded when a weapon swings or a wing moves. Inspect the spitter and overhanging weapon overrides in the measurement script after changing an atlas.
 - From the project root, run `python3 Tools/ArtPipeline/measure_frames.py` with Python 3.10+, Pillow and NumPy to regenerate `Resources/Data/frame-metrics.json`. It reads source images without modifying them. Commit the manifest with the art and run `Darkfall > Validate Project`.
+- Run `python3 Tools/ArtPipeline/synthesize_encounters.py` with NumPy and SciPy to rebuild the seven spatial event sounds.
 - Run `python3 Tools/ArtPipeline/synthesize_combat.py` with NumPy to rebuild the 42 contact sounds. Each `ContactSound` value has three variants indexed from 0 to 2. Validation checks for a transient in the first 20 ms of each imported clip.
 - Trigger weapon air during windup. Let the damage receiver choose the impact after reflection, immunity and barrier checks. A projectile that hits a wall plays its wall contact separately. An expired projectile stays silent. The sound path is independent of the spark particle budget.
 - Four contact voices serve hero actions and incoming hits, and four serve other nearby sources. Identical area hits share a short time window. A louder source can still replace a quiet one. Use the SFX slider to verify silence while the music continues.

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using Darkfall.Core;
 using Darkfall.UI;
+using Darkfall.Gameplay;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UI;
@@ -18,9 +19,12 @@ namespace Darkfall.Editor
         private const string OutputDirectory = "work/visual-audit/ui";
         private const string ReportOutput = "work/visual-audit/ui/layout-report.json";
         private const string ActiveKey = "Darkfall.UIVisualAudit.Active";
-        private const int PageCount = 12;
+        private const int PageCount = 13;
         private static readonly AuditResolution[] Resolutions =
         {
+            new AuditResolution("4x3", 1024, 768),
+            new AuditResolution("720p", 1280, 720),
+            new AuditResolution("laptop", 1366, 768),
             new AuditResolution("minimum", 1600, 900),
             new AuditResolution("16x9", 1920, 1080),
             new AuditResolution("16x10", 1680, 1050),
@@ -137,7 +141,7 @@ namespace Darkfall.Editor
                 return;
             }
             TransitionToPage(page);
-            readyAt = EditorApplication.timeSinceStartup + (page == 2 || page == 6 ? 4.5 : 1.4);
+            readyAt = EditorApplication.timeSinceStartup + (page == 2 || page == 7 ? 4.5 : 1.4);
         }
 
         private static void BeginAudit()
@@ -153,8 +157,8 @@ namespace Darkfall.Editor
         private static string PageName(int value) => value switch
         {
             0 => "main-menu", 1 => "hero-select", 2 => "hud", 3 => "inventory",
-            4 => "pause", 5 => "shop", 6 => "developer", 7 => "map",
-            8 => "descent", 9 => "game-over", 10 => "records", _ => "settings"
+            4 => "chest", 5 => "pause", 6 => "shop", 7 => "developer", 8 => "map",
+            9 => "descent", 10 => "game-over", 11 => "records", _ => "settings"
         };
 
         private static void TransitionToPage(int targetPage)
@@ -172,42 +176,53 @@ namespace Darkfall.Editor
             }
             else if (targetPage == 4)
             {
+                var chest = TreasureChest.Spawn(manager.Player.transform.position, manager.Player, true);
+                chest.Items[0] = InventorySystem.CreateFromDefinition(LegacyCatalog.Item("staff"), manager.Depth);
+                chest.Items[1] = InventorySystem.CreateFromDefinition(LegacyCatalog.Item("potion"), manager.Depth, 3);
+                InventoryUI.Instance.OpenChest(chest);
+            }
+            else if (targetPage == 5)
+            {
                 InventoryUI.Instance?.Toggle();
                 manager?.TogglePause();
             }
-            else if (targetPage == 5)
+            else if (targetPage == 6)
             {
                 manager?.Resume();
                 manager?.DeveloperOpenShop();
             }
-            else if (targetPage == 6)
+            else if (targetPage == 7)
             {
                 manager?.ContinueAfterShop();
                 var consoles = UnityEngine.Object.FindObjectsByType<DeveloperConsoleUI>(
                     FindObjectsInactive.Include, FindObjectsSortMode.None);
                 if (consoles.Length > 0) consoles[0].SendMessage("Toggle", SendMessageOptions.DontRequireReceiver);
             }
-            else if (targetPage == 7)
+            else if (targetPage == 8)
             {
                 UnityEngine.Object.FindFirstObjectByType<DeveloperConsoleUI>()?.SendMessage("Close");
                 runtime?.ToggleMap();
+                var map = UnityEngine.Object.FindFirstObjectByType<MinimapUI>();
+                var origin = manager.Dungeon.StartCell;
+                for (int distance = 6; distance >= 0; distance--)
+                    if (map.TryPin(origin + Vector2Int.right * distance)) break;
             }
-            else if (targetPage == 8)
+            else if (targetPage == 9)
             {
                 runtime?.ToggleMap();
                 manager?.CompleteLevel();
             }
-            else if (targetPage == 9)
+            else if (targetPage == 10)
             {
                 runtime?.ShowGame();
                 runtime?.ShowGameOver();
             }
-            else if (targetPage == 10)
+            else if (targetPage == 11)
             {
                 manager?.ReturnToMenu();
                 runtime?.SendMessage("ShowRecords");
             }
-            else if (targetPage == 11)
+            else if (targetPage == 12)
             {
                 runtime?.ShowMenu();
                 runtime?.SendMessage("ShowSettings");
@@ -255,7 +270,7 @@ namespace Darkfall.Editor
                 "main-menu" => "Title Page",
                 "hero-select" => "Hero Select Page",
                 "hud" => "HUD",
-                "inventory" => "Inventory Overlay",
+                "inventory" or "chest" => "Inventory Overlay",
                 "pause" => "Pause",
                 "shop" => "Sanctuary Shop",
                 "map" => "Cartography",
@@ -279,6 +294,7 @@ namespace Darkfall.Editor
             var previousTarget = camera.targetTexture;
             var previousActive = RenderTexture.active;
             var canvases = UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+            var scales = new float[canvases.Length];
             var modes = new RenderMode[canvases.Length];
             var cameras = new Camera[canvases.Length];
             var distances = new float[canvases.Length];
@@ -289,6 +305,7 @@ namespace Darkfall.Editor
                 camera.targetTexture = renderTexture;
                 for (var i = 0; i < canvases.Length; i++)
                 {
+                    scales[i] = canvases[i].scaleFactor;
                     modes[i] = canvases[i].renderMode;
                     cameras[i] = canvases[i].worldCamera;
                     distances[i] = canvases[i].planeDistance;
@@ -300,6 +317,16 @@ namespace Darkfall.Editor
                     canvases[i].planeDistance = Mathf.Max(camera.nearClipPlane + .25f, 1f);
                     canvases[i].overrideSorting = true;
                     canvases[i].sortingOrder = 32760;
+                    // Offscreen renders do not resize Display.main. Apply the same Expand
+                    // calculation as the root CanvasScaler to the requested render target.
+                    var scaler = canvases[i].GetComponent<CanvasScaler>();
+                    if (scaler != null && scaler.uiScaleMode == CanvasScaler.ScaleMode.ScaleWithScreenSize)
+                    {
+                        if (scaler.screenMatchMode != CanvasScaler.ScreenMatchMode.Expand)
+                            throw new InvalidOperationException("Unexpected canvas scaling mode.");
+                        canvases[i].scaleFactor = Mathf.Min(requested.Width / scaler.referenceResolution.x,
+                            requested.Height / scaler.referenceResolution.y);
+                    }
                 }
                 Canvas.ForceUpdateCanvases();
                 AuditLayout(pageName, requested);
@@ -316,6 +343,7 @@ namespace Darkfall.Editor
                 {
                     if (!canvases[i].isRootCanvas) continue;
                     canvases[i].renderMode = modes[i];
+                    canvases[i].scaleFactor = scales[i];
                     canvases[i].worldCamera = cameras[i];
                     canvases[i].planeDistance = distances[i];
                     canvases[i].overrideSorting = overrideSorting[i];

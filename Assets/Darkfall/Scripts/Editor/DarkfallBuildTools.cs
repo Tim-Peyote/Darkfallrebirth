@@ -54,14 +54,23 @@ namespace Darkfall.Editor
                          "StepStoneA", "StepStoneB", "StepWet", "StoneGate", "Threat", "Ward",
                          "Clay", "Censer", "Husk", "Porcelain", "Shards", "StepGlass", "StepBriar",
                          "KillingBlow", "Rupture", "Brand", "Ambience1", "Ambience2", "Ambience3",
-                         "Ambience4", "Ambience5"
+                         "Ambience4", "Ambience5", "FuneralBell", "Ratchet", "Stamp", "Keel",
+                         "PodBurst", "SporeBreath", "MirrorChord"
                      })
                 failures += Require(Resources.Load<AudioClip>($"Audio/Fx/{effect}") != null,
                     $"Gameplay audio effect is missing: {effect}");
-            foreach (var name in new[] { "StoneCourses", "VaultFacades", "VaultPiers", "VaultReliefs" })
+            foreach (var name in new[] { "Crypt", "Forge", "Tide", "Grove", "Astral", "Motion" })
+            {
+                var atlas = Resources.Load<Texture2D>("Art/Scene"+name);
+                failures += Require(atlas != null && atlas.width == 1536 && atlas.height == 1024,
+                    $"Missing or misconfigured encounter atlas {name}");
+            }
+            failures += Require(Resources.Load<Shader>("Shaders/ChapterDepths") != null &&
+                Resources.Load<Texture2D>("Art/ChapterDepths") != null, "Missing animated depth surface");
+            foreach (var name in new[] { "StoneCourses", "VaultFacades", "VaultPiers", "VaultReliefs", "GateLeaves", "ChapterPaving" })
             {
                 var atlas = Resources.Load<Texture2D>("Art/" + name);
-                failures += Require(atlas != null && atlas.width >= 1500 && atlas.mipmapCount > 1 &&
+                failures += Require(atlas != null && atlas.width >= (name == "ChapterPaving" ? 1200 : 1500) && atlas.mipmapCount > 1 &&
                     atlas.wrapMode == TextureWrapMode.Clamp, $"Missing or misconfigured dungeon atlas {name}");
             }
             foreach (ContactSound kind in System.Enum.GetValues(typeof(ContactSound)))
@@ -121,13 +130,6 @@ namespace Darkfall.Editor
                 failures += Require(texture != null, $"Ashen fire fixture is missing: {fixture}");
                 failures += Require(texture != null && texture.width == 362 && texture.height == 362,
                     $"Ashen fire fixture must keep its 362x362 canvas: {fixture}");
-            }
-            foreach (var state in new[] { "closed", "opening-01", "opening-02", "open" })
-            {
-                var door = Resources.Load<Texture2D>($"Sprites/Interactables/DungeonDoor/{state}");
-                failures += Require(door != null, $"Dungeon door state is missing: {state}");
-                failures += Require(door != null && door.width == 512 && door.height == 512,
-                    $"Dungeon door state must keep the shared 512x512 canvas: {state}");
             }
             failures += Require(DungeonVisualProfile.ForDepth(1).Id != DungeonVisualProfile.ForDepth(11).Id,
                 "Biome profile must change after depth 10");
@@ -212,6 +214,14 @@ namespace Darkfall.Editor
             failures += Require(inventory.Slots.Length == 42, "Legacy parity: backpack must contain 42 slots");
             failures += Require(inventory.Equipment.Length == 10, "Equipment model: expected 10 semantic slots");
             failures += Require(inventory.QuickSlots.Length == 3, "Legacy parity: expected 3 quick slots");
+            var key = new ItemInstance { baseId = "dungeon_key_3", kind = ItemKind.Scroll, quantity = 1 };
+            inventory.Add(key);
+            inventory.DeleteBackpack(0);
+            inventory.DiscardExpiredKeys(3);
+            failures += Require(inventory.Slots[0] == key && !inventory.AssignQuickSlot(0, 0) &&
+                RuntimeItemIcons.Get(key)?.name == "gate_key", "Door key was lost or treated as a scroll");
+            inventory.DiscardExpiredKeys(4);
+            failures += Require(inventory.Slots[0] == null, "Old keys must not consume space on the next floor");
             var interactionInventory = new InventorySystem();
             interactionInventory.Slots[0] = new ItemInstance
                 { id = "test_weapon", baseId = "test_weapon", name = "Test weapon", kind = ItemKind.Weapon };
@@ -1068,7 +1078,7 @@ namespace Darkfall.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(MainScene, true) };
             PlayerSettings.companyName = "Darkfall Studio";
             PlayerSettings.productName = "Darkfall Depths";
-            PlayerSettings.bundleVersion = "1.1.1";
+            PlayerSettings.bundleVersion = "1.1.2";
             var icon = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Darkfall/ArtSources/DarkfallIcon.png");
             if (icon == null || icon.width != icon.height || icon.width < 1024)
                 throw new InvalidOperationException("Standalone icon must be square and at least 1024 px.");
@@ -1174,16 +1184,25 @@ namespace Darkfall.Editor
                     failures += Require(pose != null && pose.texture == rest && pose.pivot.y < pose.rect.height * .25f,
                         "Invalid idle pose for " + hero);
                 poses.Clear();
-                poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Idle, 0));
                 for (var i = 0; i < 4; i++)
                     poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Walk, i / 8f));
-                poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Attack, 0));
-                poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Attack, .1f));
                 poses.Add(DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Hit, .1f));
-                failures += Require(poses.Count == 8 && !poses.Contains(null), hero + " lost a distinct pose");
+                failures += Require(poses.Count == 5 && !poses.Contains(null), hero + " lost a distinct pose");
                 foreach (var pose in poses)
                     failures += Require(pose != null && pose.texture == tex && pose.pivot.y >= 0 &&
                         pose.pivot.y < pose.rect.height * .25f && pose.pixelsPerUnit > 100, hero + " invalid grounding");
+                poses.Clear();
+                var attack = Resources.Load<Texture2D>("Sprites/Directional/hero-" + hero + "-strike");
+                foreach (var t in new[] { 0f, .05f, .08f, .13f, .18f, .22f })
+                {
+                    var pose = DirectionalSpriteAtlas.Get(sheet, direction, CharacterMotion.Attack, t, out var flip);
+                    poses.Add(pose);
+                    failures += Require(pose != null && attack != null &&
+                        (pose.texture == attack || pose.texture.name.StartsWith("hero-" + hero + "-strike-crop-")) &&
+                        flip == (direction == Vector2.left)
+                        && pose.pivot.y < pose.rect.height * .15f && pose.pixelsPerUnit > 100, hero + " invalid strike");
+                }
+                failures += Require(poses.Count == 6, hero + " missing phases of attack");
             }
             return failures;
         }
@@ -1215,10 +1234,12 @@ namespace Darkfall.Editor
                 var sprite = DirectionalSpriteAtlas.Get(sheet, directions[direction], motion, .12f, out var flipX);
                 failures += Require(sprite != null,
                     $"Directional runtime returned no sprite: {sheet}/{directionNames[direction]}/{motion}");
-                failures += Require(sprite != null && sprite.name.Contains("-" + directionNames[direction] + "-"),
+                bool mirrored = motion == CharacterMotion.Attack && directions[direction] == Vector2.left;
+                string rowName = mirrored ? "right" : directionNames[direction];
+                failures += Require(sprite != null && sprite.name.Contains("-" + rowName + "-"),
                     $"Directional runtime selected the wrong authored side: {sheet}/{directionNames[direction]}/{motion}");
-                failures += Require(!flipX,
-                    $"Authored hero direction must not be mirrored: {sheet}/{directionNames[direction]}/{motion}");
+                failures += Require(flipX == mirrored,
+                    $"Unexpected hero mirroring: {sheet}/{directionNames[direction]}/{motion}");
             }
 
             var uniqueSheets = new HashSet<string>();

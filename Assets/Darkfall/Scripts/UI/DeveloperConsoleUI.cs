@@ -109,27 +109,25 @@ namespace Darkfall.UI
         private void BuildProgressColumn(Transform parent)
         {
             var panel = Section(parent, "ПРОГРЕСС И ЭКОНОМИКА", new Vector2(-510, -20), new Vector2(430, 650));
-            Button(panel, "СЛЕДУЮЩАЯ ГЛУБИНА", new Vector2(0, 240), new Vector2(356, 54), () =>
+            Button(panel, "СЛЕДУЮЩАЯ ГЛУБИНА", new Vector2(0, 226), new Vector2(356, 54), () =>
             {
                 game.DeveloperAdvanceLevel(); Refresh(); SetStatus("Создана следующая глубина");
             });
-            Button(panel, "ОТКРЫТЬ МАГАЗИН", new Vector2(0, 174), new Vector2(356, 54), () =>
+            Button(panel, "ОТКРЫТЬ МАГАЗИН", new Vector2(0, 144), new Vector2(356, 54), () =>
             {
                 Close(); game.DeveloperOpenShop();
             });
-            Button(panel, "+100 ЗОЛОТА", new Vector2(-92, 94), new Vector2(170, 52), () => AddGold(100));
-            Button(panel, "+1000 ЗОЛОТА", new Vector2(92, 94), new Vector2(170, 52), () => AddGold(1000));
-            Button(panel, "ПОЛНОЕ ЛЕЧЕНИЕ", new Vector2(0, 18), new Vector2(356, 52), () =>
+            Button(panel, "+100 ЗОЛОТА", new Vector2(-92, 62), new Vector2(170, 52), () => AddGold(100));
+            Button(panel, "+1000 ЗОЛОТА", new Vector2(92, 62), new Vector2(170, 52), () => AddGold(1000));
+            Button(panel, "ПОЛНОЕ ЛЕЧЕНИЕ", new Vector2(0, -20), new Vector2(356, 52), () =>
             {
                 if (game.Player == null) return; game.Player.Heal(game.Player.MaxHealth); Refresh(); SetStatus("Здоровье восстановлено");
             });
-            var god = Button(panel, "БЕССМЕРТИЕ", new Vector2(0, -48), new Vector2(356, 58), ToggleGodMode,
+            var god = Button(panel, "БЕССМЕРТИЕ", new Vector2(0, -102), new Vector2(356, 58), ToggleGodMode,
                 new Color(.42f, .16f, .12f));
             godModeLabel = god.GetComponentInChildren<Text>();
-            Text(panel, "Быстрые проверки", 15, new Vector2(0, -128), new Vector2(356, 26),
-                new Color(.72f, .65f, .54f), TextAnchor.MiddleLeft, true);
-            Button(panel, "УБИТЬ ВСЕХ ВРАГОВ", new Vector2(0, -174), new Vector2(356, 50), KillAllEnemies);
-            Button(panel, "ОТКРЫТЬ ПОРТАЛ", new Vector2(0, -230), new Vector2(356, 50), () =>
+            Button(panel, "УБИТЬ ВСЕХ ВРАГОВ", new Vector2(0, -184), new Vector2(356, 50), KillAllEnemies);
+            Button(panel, "ОТКРЫТЬ ПОРТАЛ", new Vector2(0, -266), new Vector2(356, 50), () =>
             {
                 ExitPortal.Active?.Empower(); SetStatus("Портал активирован");
             });
@@ -142,7 +140,7 @@ namespace Darkfall.UI
                 DarkFantasySkin.MutedText, TextAnchor.MiddleLeft, true);
             itemDropdown = ChoiceDropdown(panel, new Vector2(0, 202), new Vector2(440, 50));
             itemDropdown.onValueChanged.AddListener(value => itemIndex = value);
-            Button(panel, "ДОБАВИТЬ В РЮКЗАК", new Vector2(0, 142), new Vector2(440, 50), AddSelectedItem,
+            Button(panel, "ДОБАВИТЬ В РЮКЗАК", new Vector2(0, 131), new Vector2(440, 50), AddSelectedItem,
                 new Color(.18f, .32f, .22f));
 
             Divider(panel, 92, 440);
@@ -150,7 +148,7 @@ namespace Darkfall.UI
                 DarkFantasySkin.MutedText, TextAnchor.MiddleLeft, true);
             enemyDropdown = ChoiceDropdown(panel, new Vector2(0, 10), new Vector2(440, 50));
             enemyDropdown.onValueChanged.AddListener(value => enemyIndex = value);
-            Button(panel, "СОЗДАТЬ ПРОТИВНИКА", new Vector2(0, -50), new Vector2(440, 50), SpawnSelectedEnemy,
+            Button(panel, "СОЗДАТЬ ПРОТИВНИКА", new Vector2(0, -61), new Vector2(440, 50), SpawnSelectedEnemy,
                 new Color(.38f, .16f, .15f));
             Text(panel, "Противник ищет ближайшую свободную точку в радиусе 1.5–4.5 клетки.", 14,
                 new Vector2(0, -114), new Vector2(440, 54), DarkFantasySkin.MutedText, TextAnchor.UpperLeft);
@@ -164,14 +162,14 @@ namespace Darkfall.UI
             var labels = new[] { "МАКС. HP", "УРОН", "ЗАЩИТА", "СКОРОСТЬ", "КРИТ, %", "РАДИУС АТАКИ" };
             for (var i = 0; i < labels.Length; i++)
             {
-                var y = 250 - i * 74;
+                var y = 248 - i * 72;
                 Text(panel, labels[i], 14, new Vector2(-96, y), new Vector2(170, 28),
                     DarkFantasySkin.MutedText, TextAnchor.MiddleLeft, true);
                 statInputs[i] = Input(panel, new Vector2(92, y), new Vector2(150, 42));
             }
-            Button(panel, "ПРИМЕНИТЬ ПОКАЗАТЕЛИ", new Vector2(0, -220), new Vector2(370, 54), ApplyStats,
+            Button(panel, "ПРИМЕНИТЬ ПОКАЗАТЕЛИ", new Vector2(0, -190), new Vector2(370, 54), ApplyStats,
                 new Color(.18f, .30f, .36f));
-            Button(panel, "СЧИТАТЬ ТЕКУЩИЕ", new Vector2(0, -282), new Vector2(370, 50), Refresh);
+            Button(panel, "СЧИТАТЬ ТЕКУЩИЕ", new Vector2(0, -272), new Vector2(370, 50), Refresh);
         }
 
         private Transform Section(Transform parent, string title, Vector2 position, Vector2 size)
@@ -389,6 +387,7 @@ namespace Darkfall.UI
 
         private GameObject Button(Transform parent, string label, Vector2 position, Vector2 size, Action action, Color? tint = null)
         {
+            size.y = Mathf.Max(76f, size.y);
             var root = new GameObject(label, typeof(RectTransform), typeof(Image), typeof(Button));
             root.transform.SetParent(parent, false);
             SetRect(root.GetComponent<RectTransform>(), new Vector2(.5f, .5f), new Vector2(.5f, .5f), size, position);

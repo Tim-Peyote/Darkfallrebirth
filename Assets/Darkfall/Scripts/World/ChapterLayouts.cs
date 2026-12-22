@@ -20,6 +20,7 @@ namespace Darkfall.World
         {
             random = new Random(seed);
             var size = Mathf.Clamp(balance.mapSize + Mathf.FloorToInt(depth * 1.5f), style == 1 ? 74 : style < 4 ? 96 : 120, 120);
+            if (depth > 50) size = DungeonGenerator.RepeatWidth(depth);
             centre = size / 2;
             signX = random.Next(2) == 0 ? 1 : -1;
             signY = random.Next(2) == 0 ? 1 : -1;
@@ -78,6 +79,7 @@ namespace Darkfall.World
                 3 => 2660 + step * 90,
                 _ => 3510 + step * 112
             };
+            if (plan.Depth > 50) target = DungeonGenerator.RepeatTarget(plan.Depth);
             var edge = (centre - 8) / 13;
             var directions = new[] { Vector2Int.left, Vector2Int.right, Vector2Int.down, Vector2Int.up };
             var origin = new Vector2Int();

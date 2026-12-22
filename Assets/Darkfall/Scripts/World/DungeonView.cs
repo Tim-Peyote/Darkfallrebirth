@@ -56,7 +56,7 @@ namespace Darkfall.World
             architectureDecor = CreateGroup(transform, "Architecture · " + profile.Id);
             Dressing = architectureDecor.gameObject.AddComponent<ChapterDressing>();
             Dressing.Initialize(data, profile);
-            BuildContextFloorTiles(data);
+            BuildDepths(data);
             BuildRaisedFloorCaps(data);
             BuildPaving(data);
             BuildElevationRisers(data);
@@ -73,6 +73,7 @@ namespace Darkfall.World
             clutterDecor = CreateGroup(decorRoot, "Clutter");
             ReserveRuntimeScenarioFootprints(data);
             BuildSetPieces(data);
+            FurnishRooms(data);
             BuildMiniSets(data);
             BuildDecor(data);
             BuildBiomeEvents(data);
@@ -139,23 +140,21 @@ namespace Darkfall.World
         {
             foreach (var miniSet in data.MiniSets)
             {
-                if (miniSet.Kind == DungeonMiniSetKind.HazardBridge) continue;
+                // The new walls own their sculpture and buttresses. These old baked wall
+                // fragments have a different footprint and would cover the continuous run.
+                if (miniSet.Kind == DungeonMiniSetKind.HazardBridge ||
+                    miniSet.Kind == DungeonMiniSetKind.StatueNiche ||
+                    miniSet.Kind == DungeonMiniSetKind.Colonnade ||
+                    miniSet.Kind == DungeonMiniSetKind.SideChapel) continue;
                 if (profile.Id == "ashen-catacombs" && CreateAuthoredAshenMiniSet(data, miniSet)) continue;
-                var index = miniSet.Kind == DungeonMiniSetKind.StatueNiche ? 6 :
-                    miniSet.Kind == DungeonMiniSetKind.RuinedCorner ? 7 :
-                    miniSet.Kind == DungeonMiniSetKind.Colonnade ? 6 :
-                    miniSet.Kind == DungeonMiniSetKind.RubbleBlock ? 7 :
-                    miniSet.Kind == DungeonMiniSetKind.Campfire ? 2 :
-                    miniSet.Kind == DungeonMiniSetKind.Altar ? 8 :
-                    miniSet.Kind == DungeonMiniSetKind.SideChapel ? 1 : 5;
-                if (miniSet.Kind == DungeonMiniSetKind.Colonnade)
+                var index = miniSet.Kind switch
                 {
-                    CreateProp(data, index, miniSet.Anchor + Vector2.left * 1.35f, .68f,
-                        "Mini Set · Colonnade", true, structuralDecor);
-                    CreateProp(data, index, miniSet.Anchor + Vector2.right * 1.35f, .68f,
-                        "Mini Set · Colonnade", true, structuralDecor);
-                }
-                else CreateProp(data, index, miniSet.Anchor, miniSet.Mask.width >= 5 ? .78f : .62f,
+                    DungeonMiniSetKind.RuinedCorner or DungeonMiniSetKind.RubbleBlock => 7,
+                    DungeonMiniSetKind.Campfire => 2,
+                    DungeonMiniSetKind.Altar => 8,
+                    _ => 5
+                };
+                CreateProp(data, index, miniSet.Anchor, miniSet.Mask.width >= 5 ? .78f : .62f,
                     "Mini Set · " + miniSet.Kind, miniSet.Kind != DungeonMiniSetKind.Campfire, structuralDecor);
             }
         }
@@ -166,44 +165,17 @@ namespace Darkfall.World
                 ? FireFixtureSpriteLibrary.FloorCampfire
                 : MiniSetSpriteLibrary.Get(miniSet.Kind);
             if (sprite == null) return false;
-            // A colonnade reserves a composed visual mask, but its arch remains traversable.
-            // Treating the anchor as a solid obstacle made the art promise a passage while
-            // navigation rejected it.
-            var blocks = miniSet.Kind != DungeonMiniSetKind.Campfire &&
-                         miniSet.Kind != DungeonMiniSetKind.Colonnade &&
-                         miniSet.Kind != DungeonMiniSetKind.StatueNiche;
-            var footprintRadius = miniSet.Kind == DungeonMiniSetKind.Colonnade ? 1.15f :
-                miniSet.Kind == DungeonMiniSetKind.SideChapel ? 1.05f :
-                miniSet.Kind == DungeonMiniSetKind.Campfire ? .4f : .72f;
+            var blocks = miniSet.Kind != DungeonMiniSetKind.Campfire;
+            var footprintRadius = blocks ? .72f : .4f;
             if (blocks && !data.TryAddObstaclePreservingRoutes(miniSet.Anchor)) return false;
 
             var root = new GameObject("Mini Set · Authored " + miniSet.Kind);
             root.transform.SetParent(miniSet.Kind == DungeonMiniSetKind.Campfire ? lightDecor : structuralDecor, false);
             root.transform.position = miniSet.Anchor;
-            // A niche is wall-mounted art: move its logical anchor onto the north wall line
-            // instead of presenting it as a freestanding monument in the room.
-            if (miniSet.Kind == DungeonMiniSetKind.StatueNiche &&
-                miniSet.RoomIndex >= 0 && miniSet.RoomIndex < data.Rooms.Count)
-            {
-                var room = data.Rooms[miniSet.RoomIndex];
-                if (!TryResolveNicheWall(data, room.bounds, miniSet.Anchor, out var wallPosition))
-                {
-                    Destroy(root);
-                    return false;
-                }
-                root.transform.position = wallPosition;
-            }
-            else if (miniSet.Kind == DungeonMiniSetKind.SideChapel &&
-                     miniSet.RoomIndex >= 0 && miniSet.RoomIndex < data.Rooms.Count)
-            {
-                var room = data.Rooms[miniSet.RoomIndex];
-                root.transform.position = new Vector2(miniSet.Anchor.x, room.bounds.yMin + .35f);
-            }
             var visual = new GameObject("Projected " + miniSet.Kind);
             visual.transform.SetParent(root.transform, false);
             var scale = miniSet.Mask.width >= 5 ? .78f : .62f;
-            if (miniSet.Kind == DungeonMiniSetKind.StatueNiche) scale = .34f;
-            else if (miniSet.Kind == DungeonMiniSetKind.Altar) scale = .38f;
+            if (miniSet.Kind == DungeonMiniSetKind.Altar) scale = .38f;
             else if (miniSet.Kind == DungeonMiniSetKind.Campfire) scale = AshenCampfireScale;
             visual.transform.localScale = Vector3.one * scale;
             var renderer = visual.AddComponent<SpriteRenderer>();
@@ -216,8 +188,7 @@ namespace Darkfall.World
             renderer.sprite = sprite;
             renderer.color = Color.white;
             DarkfallRenderMaterials.MakeLit(renderer);
-            visual.AddComponent<IsoVisual>().Initialize(root.transform, 0f,
-                miniSet.Kind == DungeonMiniSetKind.StatueNiche ? 1120 : 1004);
+            visual.AddComponent<IsoVisual>().Initialize(root.transform, 0f, 1004);
 
             if (blocks)
             {
@@ -235,35 +206,6 @@ namespace Darkfall.World
             }
             RegisterDecor(root.transform.position, footprintRadius);
             return true;
-        }
-
-        private static bool TryResolveNicheWall(DungeonData data, RectInt bounds, Vector2 preferred,
-            out Vector2 position)
-        {
-            // The authored niche faces the camera and can only sit on one of the two horizontal
-            // isometric wall planes. A room bound is not itself proof of a wall: an adjoining
-            // corridor may be carved immediately outside it. Require walkable floor on the room
-            // side and empty space on the far side for the complete three-cell frontage.
-            var candidates = new[]
-            {
-                new Vector2(Mathf.Clamp(preferred.x, bounds.xMin + 1.5f, bounds.xMax - 1.5f), bounds.yMax),
-                new Vector2(Mathf.Clamp(preferred.x, bounds.xMin + 1.5f, bounds.xMax - 1.5f), bounds.yMin)
-            };
-            foreach (var candidate in candidates)
-            {
-                var upper = Mathf.Approximately(candidate.y, bounds.yMax);
-                var insideY = upper ? bounds.yMax - 1 : bounds.yMin;
-                var outsideY = upper ? bounds.yMax : bounds.yMin - 1;
-                var centerX = Mathf.FloorToInt(candidate.x);
-                var valid = true;
-                for (var dx = -1; dx <= 1; dx++)
-                    valid &= data.IsFloor(centerX + dx, insideY) && !data.IsFloor(centerX + dx, outsideY);
-                if (!valid) continue;
-                position = new Vector2(centerX + .5f, candidate.y + (upper ? -.12f : .12f));
-                return true;
-            }
-            position = default;
-            return false;
         }
 
         private void BuildSetPieces(DungeonData data)
@@ -674,6 +616,13 @@ namespace Darkfall.World
             var triangles = new List<int>();
             var colors = new List<Color>();
             var uvs = new List<Vector2>();
+            var stairs = StoneMaterial(profile.Chapter % 5 == 0 ? "StoneCourses" : "ChapterPaving");
+            var stairReadability = new Material(DarkfallRenderMaterials.SpriteUnlit)
+            {
+                color = Color.Lerp(Color.white,profile.WallTint,.35f) * new Color(1f,1f,1f,.15f),
+                mainTexture = stairs.mainTexture
+            };
+            materials.Add(stairReadability);
             foreach (var feature in data.Architecture)
             {
                 if (feature.Kind != DungeonArchitectureKind.ElevationStairs) continue;
@@ -705,11 +654,13 @@ namespace Darkfall.World
                     var nextHeight = Mathf.Lerp(upperLevel, lowerLevel, farT) * DungeonData.ElevationStepHeight;
                     // Each tread has a bevel and a shaded riser. Build the side curbs on the
                     // same intervals as the two collision strips, including the end returns.
-                    for (var lane = -1; lane <= 1; lane++)
+                    var inner = halfWidth - DungeonData.StairBorder;
+                    int tileCount = Mathf.Max(1, Mathf.CeilToInt(2f * inner));
+                    for (int piece = -1; piece <= tileCount; piece++)
                     {
-                        var inner = halfWidth - DungeonData.StairBorder;
-                        var left = lane < 0 ? -halfWidth : lane == 0 ? -inner : inner;
-                        var right = lane > 0 ? halfWidth : lane == 0 ? inner : -inner;
+                        int lane = piece < 0 ? -1 : piece == tileCount ? 1 : 0;
+                        var left = lane < 0 ? -halfWidth : Mathf.Min(inner, piece - inner);
+                        var right = lane > 0 ? halfWidth : Mathf.Min(inner, piece + 1f - inner);
                         var lift = lane == 0 ? 0f : .07f;
                         var stone = lane == 0 ? Color.Lerp(tint, Color.white, .22f) :
                             Color.Lerp(tint, profile.WallTint, .45f);
@@ -721,11 +672,13 @@ namespace Darkfall.World
                         var bevel = lowerDirection * .035f;
                         var top = Vector2.up * (height + lift);
                         var bottom = Vector2.up * nextHeight;
-                        var slab = Panel((step + lane + 6) % 6, 6, 4, .012f);
+                        int chapter = profile.Chapter % 5;
+                        var slab = chapter == 0 ? Panel((step + piece + 6) % 6, 6, 4, .012f) :
+                            ChapterSlab(chapter, (step + piece + 4) % 4);
                         var treadUv = new Rect(slab.x, slab.y + (step % 4) * .052f,
-                            lane == 0 ? slab.width : .04f, .046f);
-                        var lipUv = new Rect(slab.x, slab.yMax - .02f, slab.width, .018f);
-                        var flank = Panel(6 + step % 6, 6, 4, .014f);
+                            slab.width * (right - left), .046f);
+                        var lipUv = new Rect(slab.x, slab.yMax - .02f, treadUv.width, .018f);
+                        var flank = new Rect(slab.x, slab.y, slab.width*.25f, slab.height * .68f);
                         AddScreenQuad(vertices, triangles, colors, uvs,
                             IsoWorld.Project(a) + top, IsoWorld.Project(b) + top,
                             IsoWorld.Project(c - bevel) + top, IsoWorld.Project(d - bevel) + top,
@@ -754,17 +707,20 @@ namespace Darkfall.World
                             stone * shade, b, c, flank);
                     }
                 }
+                var mesh = MakeMesh("Elevation Stair Ramps", vertices, triangles, colors, uvs);
+                var stoneFace = CreateLayer(mesh.name, mesh, stairs, 974).GetComponent<Renderer>();
+                var edgeFace = CreateLayer("Elevation Stair Readability", mesh, stairReadability, 975)
+                    .GetComponent<Renderer>();
+                Vector2 margin = Vector2.one * .52f;
+                Vector2 first = Vector2.Min(upperCenter, lowerCenter) - margin;
+                Vector2 last = Vector2.Max(upperCenter, lowerCenter) + margin;
+                wallFade.DiscoverWith(stoneFace,first,last);
+                wallFade.DiscoverWith(edgeFace,first,last);
+                vertices.Clear();
+                triangles.Clear();
+                colors.Clear();
+                uvs.Clear();
             }
-            if (vertices.Count == 0) return;
-            var mesh = MakeMesh("Elevation Stair Ramps", vertices, triangles, colors, uvs);
-            CreateLayer(mesh.name, mesh, StoneMaterial("StoneCourses"), 974);
-            var stairReadability = new Material(DarkfallRenderMaterials.SpriteUnlit)
-            {
-                color = new Color(.78f, .68f, .52f, .19f),
-                mainTexture = Resources.Load<Texture2D>("Art/StoneCourses")
-            };
-            materials.Add(stairReadability);
-            CreateLayer("Elevation Stair Readability", mesh, stairReadability, 975);
         }
 
         // Adjacent quads share colour and UV. Darken only the foot of actual walls.
@@ -783,39 +739,6 @@ namespace Darkfall.World
             var color = baseColor * value;
             color.a = 1f;
             return color;
-        }
-
-        private void BuildContextFloorTiles(DungeonData data)
-        {
-            var vertices = new List<Vector3>();
-            var triangles = new List<int>();
-            var colors = new List<Color>();
-            var uvs = new List<Vector2>();
-            foreach (var tile in data.ResolvedFloorTiles)
-            {
-                var index = vertices.Count;
-                var x = tile.Cell.x;
-                var y = tile.Cell.y;
-                // Ground is flat under the stair mesh. Sampling the ramp at the cell centre
-                // would lift the entire tile and leave a crack at its outside edge.
-                if (data.ElevationLevel(x, y) > 0) continue;
-                var height = data.FloorHeight(x, y);
-                var logical = new[] { new Vector2(x, y), new Vector2(x + 1, y),
-                    new Vector2(x + 1, y + 1), new Vector2(x, y + 1) };
-                for (var i = 0; i < logical.Length; i++)
-                {
-                    var point = IsoWorld.Project(logical[i]);
-                    point.y += height;
-                    vertices.Add(point);
-                    colors.Add(FloorCorner(data, logical[i], data.ElevationLevel(x, y)));
-                    uvs.Add(logical[i] * FloorUvScale);
-                }
-                triangles.Add(index); triangles.Add(index + 1); triangles.Add(index + 2);
-                triangles.Add(index); triangles.Add(index + 2); triangles.Add(index + 3);
-            }
-            if (vertices.Count == 0) return;
-            var mesh = MakeMesh("Context Resolved Floor Tiles", vertices, triangles, colors, uvs);
-            CreateLayer(mesh.name, mesh, CreateTexturedMaterial(profile.FloorTexture), -19);
         }
 
         private void BuildWallFoundationApron(DungeonContour contour, DungeonData data)
@@ -846,45 +769,22 @@ namespace Darkfall.World
             }
             if (vertices.Count == 0) return;
             var mesh = MakeMesh("Wall Stone Foundation Apron", vertices, triangles, colors, uvs);
-            CreateLayer(mesh.name, mesh, CreateTexturedMaterial(profile.FloorTexture), -18);
+            CreateLayer(mesh.name, mesh, CreateTexturedMaterial(profile.FloorTexture), -20);
         }
 
         private void BuildRaisedFloorCaps(DungeonData data)
         {
-            var vertices = new List<Vector3>();
-            var triangles = new List<int>();
-            var colors = new List<Color>();
-            var uvs = new List<Vector2>();
             var seamVertices = new List<Vector3>();
             var seamTriangles = new List<int>();
             var seamColors = new List<Color>();
             var seamUvs = new List<Vector2>();
-            var uvScale = FloorUvScale;
+
             for (var x = 0; x < data.Width; x++)
             for (var y = 0; y < data.Height; y++)
             {
                 var level = data.ElevationLevel(x, y);
                 if (level <= 0) continue;
                 var height = level * DungeonData.ElevationStepHeight;
-                var index = vertices.Count;
-                var logical = new[]
-                {
-                    new Vector2(x, y), new Vector2(x + 1, y),
-                    new Vector2(x + 1, y + 1), new Vector2(x, y + 1)
-                };
-                foreach (var point in logical)
-                {
-                    var projected = IsoWorld.Project(point);
-                    projected.y += height;
-                    vertices.Add(projected);
-                    uvs.Add(point * uvScale);
-                    colors.Add(FloorCorner(data, point, level));
-                }
-                // Project() reverses the apparent Y axis. These must be clockwise in projected
-                // space or the 2D renderer culls the entire upper plane as a back face.
-                triangles.Add(index); triangles.Add(index + 1); triangles.Add(index + 2);
-                triangles.Add(index); triangles.Add(index + 2); triangles.Add(index + 3);
-
                 // Even an away-facing ledge needs a graphic seam. Without it, an inaccessible
                 // upper floor reads as ordinary floor behind a wall because its vertical face is
                 // correctly hidden by the cap in this projection.
@@ -897,9 +797,7 @@ namespace Darkfall.World
                     AddPlatformCapSeam(seamVertices, seamTriangles, seamColors, seamUvs,
                         new Vector2(x + 1, y), new Vector2(x, y), Vector2.up, height);
             }
-            if (vertices.Count == 0) return;
-            var mesh = MakeMesh("Raised Platform Upper Floors", vertices, triangles, colors, uvs);
-            CreateLayer(mesh.name, mesh, CreateTexturedMaterial(profile.FloorTexture), 972);
+            if (seamVertices.Count == 0) return;
             var seamMesh = MakeMesh("Raised Platform Cap Seams", seamVertices, seamTriangles, seamColors, seamUvs);
             var seamMaterial = new Material(DarkfallRenderMaterials.SpriteLit)
             {
@@ -1060,7 +958,7 @@ namespace Darkfall.World
             foreach (var feature in data.Architecture)
             {
                 if (feature.Kind == DungeonArchitectureKind.ClosedDoor)
-                    DungeonDoor.Spawn(data, feature, profile.Id, architectureDecor);
+                    DungeonDoor.Spawn(data, feature, profile, architectureDecor);
             }
         }
 
@@ -1730,6 +1628,8 @@ namespace Darkfall.World
             DarkfallRenderMaterials.MakeLit(renderer);
             visual.AddComponent<IsoVisual>().Initialize(root.transform, .66f, 1033);
             AddFlame(visual.transform, new Vector2(vertical ? -.13f : .13f, .67f), .34f, 9);
+            foreach (var face in visual.GetComponentsInChildren<Renderer>())
+                wallFade.DiscoverWith(face,position,position);
             data.AddLightSource(position, profile.FireTint, 3.45f, .07f, .66f + .67f * AshenWallSconceScale);
             RegisterDecor(position, .28f);
             return true;

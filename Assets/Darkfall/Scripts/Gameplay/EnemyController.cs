@@ -45,6 +45,8 @@ namespace Darkfall.Gameplay
         private Vector2 facingDirection = Vector2.down;
         private Vector2 spriteFacingDirection = Vector2.down;
         private float attackAnimationUntil;
+        private float anticipationDuration;
+        private IsoVisual projection;
         private float hitAnimationUntil;
         private string directionalSheet;
         private float alertedUntil;
@@ -73,6 +75,18 @@ namespace Darkfall.Gameplay
                     CharacterMotion.Idle, 0f) ?? spriteRenderer.sprite;
         }
 
+        public static (float health, float damage) DepthScaling(GameBalance balance, int depth, bool boss)
+        {
+            var healthPerLevel = balance != null ? balance.enemyHealthPerLevel : .12f;
+            var damagePerLevel = balance != null ? balance.enemyDamagePerLevel : .12f;
+            var healthProgression = 1f + Mathf.Max(0, depth - 1) * healthPerLevel + Mathf.Max(0, depth - 10) * .03f;
+            var damageProgression = 1f + Mathf.Max(0, depth - 1) * damagePerLevel + Mathf.Max(0, depth - 10) * .025f;
+            var bossScale = 1f + Mathf.Max(0, depth - 10) * .08f;
+            var healthScale = boss ? bossScale : healthProgression;
+            var damageScale = boss ? bossScale : damageProgression;
+            return (healthScale, damageScale);
+        }
+
         public void Initialize(DungeonData data, PlayerController target, int depth, bool isBoss, LegacyEnemy enemyDefinition)
         {
             if (data == null || target == null || enemyDefinition == null)
@@ -86,14 +100,7 @@ namespace Darkfall.Gameplay
             player = target;
             boss = isBoss;
             definition = enemyDefinition;
-            var balance = GameManager.Instance?.Balance;
-            var healthPerLevel = balance != null ? balance.enemyHealthPerLevel : .12f;
-            var damagePerLevel = balance != null ? balance.enemyDamagePerLevel : .12f;
-            var healthProgression = 1f + Mathf.Max(0, depth - 1) * healthPerLevel + Mathf.Max(0, depth - 10) * .03f;
-            var damageProgression = 1f + Mathf.Max(0, depth - 1) * damagePerLevel + Mathf.Max(0, depth - 10) * .025f;
-            var bossScale = 1f + Mathf.Max(0, depth - 10) * .08f;
-            var healthScale = boss ? bossScale : healthProgression;
-            var damageScale = boss ? bossScale : damageProgression;
+            var (healthScale, damageScale) = DepthScaling(GameManager.Instance?.Balance, depth, boss);
             health = definition.hp * healthScale;
             maxHealth = health;
             damage = definition.damage * damageScale;
@@ -131,7 +138,8 @@ namespace Darkfall.Gameplay
             visualScale = boss ? 1.55f : 1f;
             visual.localScale = Vector3.one * visualScale;
             CombatVfx.AttachFootShadow(visual, boss ? 1.32f : .94f);
-            visual.gameObject.AddComponent<IsoVisual>().Initialize(transform, 0f, boss ? 1010 : 1000);
+            projection = visual.gameObject.AddComponent<IsoVisual>();
+            projection.Initialize(transform, 0f, boss ? 1010 : 1000);
             gameObject.AddComponent<CircleCollider2D>().radius = 0.46f;
             Active.Add(this);
             abilityReadyAt = Time.time + 4.5f;
@@ -292,6 +300,7 @@ namespace Darkfall.Gameplay
             windingUp = true;
             var windup = ability != null ? .48f : boss ? .22f :
                 directionalSheet == "enemy-ranged-v2" ? .14f : .093f;
+            anticipationDuration = windup;
             contactAt = Time.time + windup;
             attackAnimationUntil = contactAt + .18f;
             nextAttack = Time.time + (boss ? .85f : 1.15f);
@@ -451,25 +460,21 @@ namespace Darkfall.Gameplay
                 spriteRenderer.color = Time.time < hitAnimationUntil ? new Color(1f, .52f, .42f) :
                     windingUp ? new Color(1f, .72f, .53f) : new Color(.93f, .94f, .97f);
                 visual.localScale = Vector3.one * visualScale;
-                // Keep the pivot on the ground. Compact sheets have no dedicated hurt row.
-                // Angle the body away from the contact, then settle before returning to idle.
-                var lean = 0f;
-                if (boss || directionalSheet.StartsWith("creature-", System.StringComparison.Ordinal))
+                // Anticipation, contact and recovery use the telegraph clock. Never
+                // displace simulation coordinates, even when a strike is interrupted.
+                float shift = 0f;
+                if (motion == CharacterMotion.Attack)
                 {
-                    var side = Mathf.Sign(IsoWorld.ProjectDirection(facingDirection).x);
-                    if (motion == CharacterMotion.Hit)
-                    {
-                        var recovery = Mathf.Clamp01(animationTime / .2f);
-                        lean = side * (boss ? 2f : 5f) * Mathf.Sin(Mathf.PI * Mathf.Sqrt(recovery));
-                    }
-                    else if (motion == CharacterMotion.Attack && windingUp)
-                    {
-                        var anticipation = 1f - Mathf.Clamp01((contactAt - Time.time) /
-                            (pendingAbility != null ? .48f : boss ? .22f : .093f));
-                        lean = side * anticipation * (boss ? 2.4f : 3.8f);
-                    }
+                    float t = Time.time - contactAt;
+                    float reach = boss ? .15f : directionalSheet == "enemy-ranged-v2" ? .042f : .104f;
+                    float hold = Mathf.Max(.001f, anticipationDuration);
+                    shift = t < -.04f ? -.055f * Mathf.SmoothStep(0f, 1f, (t + hold) / (hold - .04f)) :
+                        t < .025f ? Mathf.SmoothStep(-.055f, reach, (t + .04f) / .065f) :
+                        Mathf.SmoothStep(reach, 0f, (t - .025f) / .155f);
                 }
-                visual.localRotation = Quaternion.Euler(0, 0, lean);
+                else if (motion == CharacterMotion.Hit)
+                    shift = -.076f * Mathf.Sin(Mathf.PI * Mathf.Sqrt(Mathf.Clamp01(animationTime / .2f)));
+                projection.PoseOffset = animationFacing * shift;
                 return;
             }
             var frequency = boss ? 3.5f : 7f;

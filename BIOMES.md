@@ -24,6 +24,20 @@ The four late-game chapters each own a 12-prop atlas: lantern, altar, urn, cryst
 
 After depth 50 the five visual chapters repeat while gameplay scaling continues. Boss definitions currently cycle through the three catalogued bosses.
 
+## Regional encounters
+
+In addition to the chapter landmark, a regular floor can fit a second event at a free room edge. Its apron connects to one existing passage. The new floor cells are reserved before clutter placement. The event appears on the map in ivory once discovered. Press E at the mechanism.
+
+| Chapter | Space and action | Outcome |
+|---|---|---|
+| Ashen Catacombs | Ring the bell in a transept. Two sarcophagi open in succession. | Defeat both keepers to release the burial offering. |
+| Ember Vaults | Start the stamping line. Watch the marks under the three hammers. | The blows hurt combatants on either side. Collect the casting at the crucible. |
+| Drowned Crypt | Turn the winch and wait for the vessel to cross the inlet. | Use the winch again to claim the cargo. |
+| Charnel Gardens | Pluck the heart fruit for immediate healing. | Dodge three spores that target successive positions. Their venom also affects ordinary enemies. |
+| Obsidian Sanctum | Step through a linked mirror across the star well. | First passage yields gold. The return link stays active. |
+
+On ordinary floors the generator receives the preceding ordinary area, even across a boss. When a smaller random layout would break progression, it fits additional bays with an empty buffer behind them. At depth 51 the recurring chapters use a larger base grid and a gentler growth curve. Enemy count still caps at 80 and both health and damage continue to scale.
+
 ## Layout and landmark choices
 
 | Chapter | Route | E | Shift+E |

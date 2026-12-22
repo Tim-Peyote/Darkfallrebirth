@@ -30,6 +30,7 @@ namespace Darkfall.Gameplay
         public float power;
         public int itemLevel = 1;
         public int quantity = 1;
+        public bool IsDungeonKey => baseId != null && baseId.StartsWith("dungeon_key_", StringComparison.Ordinal);
         public string[] affixes = Array.Empty<string>();
         public float damage, defense, maxHp, moveSpeed, attackSpeed, crit, attackRadius, fire, ice;
 
@@ -84,6 +85,7 @@ namespace Darkfall.Gameplay
         {
             if (index < 0 || index >= Slots.Length || Slots[index] == null) return;
             var item = Slots[index];
+            if (item.IsDungeonKey) return;
             switch (item.kind)
             {
                 case ItemKind.Potion:
@@ -115,7 +117,7 @@ namespace Darkfall.Gameplay
         {
             if (inventoryIndex < 0 || inventoryIndex >= Slots.Length || quickIndex < 0 || quickIndex >= QuickSlots.Length) return false;
             var item = Slots[inventoryIndex];
-            if (item == null || (item.kind != ItemKind.Potion && item.kind != ItemKind.Scroll)) return false;
+            if (item == null || item.IsDungeonKey || (item.kind != ItemKind.Potion && item.kind != ItemKind.Scroll)) return false;
             for (var i = 0; i < QuickSlots.Length; i++)
                 if (i != quickIndex && QuickSlots[i] == item.baseId) QuickSlots[i] = null;
             QuickSlots[quickIndex] = item.baseId;
@@ -264,6 +266,21 @@ namespace Darkfall.Gameplay
             return false;
         }
 
+        public void DiscardExpiredKeys(int depth)
+        {
+            string valid = "dungeon_key_" + depth;
+            bool changed = false;
+            for (int i = 0; i < Slots.Length; i++)
+            {
+                if (Slots[i] == null || !Slots[i].IsDungeonKey || Slots[i].baseId == valid) continue;
+                string expired = Slots[i].baseId;
+                Slots[i] = null;
+                ClearQuickBindingsWithoutItems(expired);
+                changed = true;
+            }
+            if (changed) Changed?.Invoke();
+        }
+
         public void SortBackpack()
         {
             Array.Sort(Slots, (a, b) =>
@@ -281,6 +298,7 @@ namespace Darkfall.Gameplay
         public void DeleteBackpack(int index)
         {
             if (index < 0 || index >= Slots.Length || Slots[index] == null) return;
+            if (Slots[index].IsDungeonKey) return;
             var baseId = Slots[index].baseId;
             Slots[index] = null;
             ClearQuickBindingsWithoutItems(baseId);

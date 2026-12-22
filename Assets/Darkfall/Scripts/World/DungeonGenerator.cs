@@ -7,7 +7,12 @@ namespace Darkfall.World
 {
     public static class DungeonGenerator
     {
-        public static DungeonData Generate(GameBalance balance, int depth, int seed)
+        // A second visit to the catacombs must not reset a late run to the
+        // footprint of the tutorial. Beyond the campaign, use a gentler slope.
+        internal static int RepeatTarget(int depth) => 4660 + Mathf.Clamp(depth-50,0,150)*23;
+        internal static int RepeatWidth(int depth) => 142 + Mathf.Clamp(depth-50,0,150)/4;
+
+        public static DungeonData Generate(GameBalance balance, int depth, int seed, int previousArea = 0)
         {
             if (depth % 10 == 0)
             {
@@ -27,6 +32,8 @@ namespace Darkfall.World
             dungeon.CompleteGenerationStage(DungeonGenerationStage.Layout);
             dungeon.CompleteGenerationStage(DungeonGenerationStage.Repair);
             ApplySetPieces(dungeon, draft, arrivalThreshold);
+            dungeon.Site = ChapterSitePlan.Place(dungeon, depth, seed);
+            ExpandingRooms.Grow(dungeon, previousArea, seed);
             dungeon.SetGenerationInfo(new DungeonGenerationInfo
             {
                 depth = depth,
@@ -111,11 +118,12 @@ namespace Darkfall.World
         internal static DungeonLayoutPlan BuildAshenCatacombsLayout(GameBalance balance, int depth, int seed)
         {
             var random = new System.Random(seed);
-            var size = Mathf.Clamp(balance.mapSize + Mathf.FloorToInt(depth * 1.5f), 30, 72);
+            var size = depth > 50 ? RepeatWidth(depth) :
+                Mathf.Clamp(balance.mapSize + Mathf.FloorToInt(depth * 1.5f), 30, 72);
             var floor = new bool[size, size];
             var rooms = new List<DungeonRoom>();
             var targetRooms = depth <= 50 ? random.Next(14, 16) + (depth - 1) * 2 / 3 :
-                random.Next(30, 36) + (depth - 1) % 10;
+                RepeatTarget(depth) / 57 + random.Next(0, 3);
 
             // Catacombs grow from one burial chamber into short neighbouring branches. This is
             // intentionally different from scattering rectangles across the whole map and then

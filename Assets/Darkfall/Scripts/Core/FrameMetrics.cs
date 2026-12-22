@@ -12,6 +12,8 @@ namespace Darkfall.Core
         public string id;
         public int width, height;
         public int[] frames;
+        // Triples of frame number, signed notch width and height from bottom, in source pixels.
+        public int[] corners;
         [Serializable] private sealed class Manifest { public FrameMetrics[] sheets = Array.Empty<FrameMetrics>(); }
         private static readonly Dictionary<string, FrameMetrics> Sheets = new Dictionary<string, FrameMetrics>();
 
@@ -32,9 +34,9 @@ namespace Darkfall.Core
             var scaleY = texture.height / (float)height;
             var target = id switch
             {
-                "hero-warrior" or "hero-warrior-idle" => 1.37f,
-                "hero-mage" or "hero-mage-idle" => 1.32f,
-                "hero-rogue" or "hero-rogue-idle" => 1.23f,
+                "hero-warrior" or "hero-warrior-idle" or "hero-warrior-strike" => 1.37f,
+                "hero-mage" or "hero-mage-idle" or "hero-mage-strike" => 1.32f,
+                "hero-rogue" or "hero-rogue-idle" or "hero-rogue-strike" => 1.23f,
                 "creature-golem" or "creature-guardian" or "creature-demon" => 1.4f,
                 "creature-stunner" or "creature-orc" or "enemy-ritual-guardian-v1" => 1.26f,
                 "enemy-mimic-v1" => .81f,
@@ -50,7 +52,27 @@ namespace Darkfall.Core
                 var pivot = new Vector2(frames[i+4] / (float)frames[i+2], frames[i+5] / (float)frames[i+3]);
                 // A spitter is longer in profile. Preserve its mass as it turns.
                 var bodyHeight = id == "creature-spitter" ? 280 : frames[i+6];
-                result[k] = Sprite.Create(texture, rect, pivot, bodyHeight * scaleY / target, 0, SpriteMeshType.FullRect);
+                var source = texture;
+                // Two strips share the same pivot. Isolate the four interlocking silhouettes
+                // once, when caching the sheet, without needing CPU-readable source textures.
+                if (corners != null)
+                for (int j = 0; j < corners.Length; j += 3)
+                {
+                    if (corners[j] != k) continue;
+                    int w = (int)rect.width, h = (int)rect.height;
+                    int x = (int)rect.x, y = (int)rect.y;
+                    int notch = Mathf.RoundToInt(corners[j + 1] * scaleX);
+                    int split = Mathf.RoundToInt(corners[j + 2] * scaleY);
+                    int left = Mathf.Max(0, -notch), right = w - Mathf.Max(0, notch);
+                    source = new Texture2D(w, h, texture.graphicsFormat, UnityEngine.Experimental.Rendering.TextureCreationFlags.None)
+                        { wrapMode = TextureWrapMode.Clamp, filterMode = texture.filterMode, name = id + "-crop-" + k };
+                    source.SetPixels32(new Color32[w * h]);
+                    source.Apply(false, true);
+                    Graphics.CopyTexture(texture, 0, 0, x, y, right, split, source, 0, 0, 0, 0);
+                    Graphics.CopyTexture(texture, 0, 0, x + left, y + split, w - left, h - split, source, 0, 0, left, split);
+                    rect.position = Vector2.zero;
+                }
+                result[k] = Sprite.Create(source, rect, pivot, bodyHeight * scaleY / target, 0, SpriteMeshType.FullRect);
                 result[k].name = id + "-" + k;
             }
             return result;

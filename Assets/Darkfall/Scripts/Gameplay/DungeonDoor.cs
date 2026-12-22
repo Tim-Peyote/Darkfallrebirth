@@ -15,7 +15,7 @@ namespace Darkfall.Gameplay
         private static readonly List<DungeonDoor> Active = new List<DungeonDoor>();
         private DungeonData dungeon;
         private DungeonDoorLockKind lockKind;
-        private SpriteRenderer closedRenderer;
+        private VaultGate gate;
         private int obstacleId;
         private int killsAtSpawn;
         private Rect closedGate;
@@ -25,10 +25,14 @@ namespace Darkfall.Gameplay
         private bool open;
         private string keyId;
 
+        internal static IReadOnlyList<DungeonDoor> All => Active;
+        internal bool Vertical => closedGate.height > closedGate.width;
+        internal bool Locked => lockKind == DungeonDoorLockKind.EnemySeal ? RemainingKills > 0 :
+            lockKind == DungeonDoorLockKind.Key && (GameManager.Instance?.Inventory.Count(keyId) ?? 0) <= 0;
         public bool IsOpen => open;
         public DungeonDoorLockKind LockKind => lockKind;
 
-        public static void Spawn(DungeonData data, DungeonArchitectureFeature feature, string biome, Transform parent)
+        public static void Spawn(DungeonData data, DungeonArchitectureFeature feature, DungeonVisualProfile profile, Transform parent)
         {
             var owner = new GameObject($"Door · {feature.DoorLock}");
             owner.transform.SetParent(parent, false);
@@ -40,7 +44,10 @@ namespace Darkfall.Gameplay
             door.killsRequired = 2 + Mathf.Clamp((GameManager.Instance?.Depth ?? 1) / 12, 0, 2);
             door.keyId = $"dungeon_key_{GameManager.Instance?.Depth ?? 1}";
 
-            door.closedRenderer = door.CreateVisual("Animated Door", feature.Vertical, 1.12f);
+            var arch = new GameObject("Gate · " + profile.Id);
+            arch.transform.SetParent(owner.transform, false);
+            door.gate = arch.AddComponent<VaultGate>();
+            door.gate.Initialize(data, feature, profile);
             door.ApplyLockedTint();
 
             // The contour owns both wall cheeks and the authored door owns its complete frame.
@@ -56,29 +63,15 @@ namespace Darkfall.Gameplay
             Active.Add(door);
         }
 
-        private SpriteRenderer CreateVisual(string objectName, bool flipX, float scale)
-        {
-            var visual = new GameObject(objectName);
-            visual.transform.SetParent(transform, false);
-            var renderer = visual.AddComponent<SpriteRenderer>();
-            renderer.sprite = DungeonDoorSpriteLibrary.Closed;
-            visual.transform.localScale = new Vector3(scale, scale, 1f);
-            renderer.flipX = flipX;
-            renderer.color = Color.white;
-            DarkfallRenderMaterials.MakeLit(renderer);
-            visual.AddComponent<IsoVisual>().Initialize(transform, dungeon.BoundaryHeight(transform.position), 1004, false);
-            return renderer;
-        }
-
         private void ApplyLockedTint()
         {
-            if (closedRenderer == null) return;
-            closedRenderer.color = lockKind switch
+            if (gate == null) return;
+            gate.SetTint(lockKind switch
             {
                 DungeonDoorLockKind.Key => new Color(.88f, .80f, .62f),
                 DungeonDoorLockKind.EnemySeal => new Color(.9f, .52f, .44f),
                 _ => Color.white
-            };
+            });
         }
 
         private void Update()
@@ -86,18 +79,13 @@ namespace Darkfall.Gameplay
             if (open || !openingStarted)
             {
                 if (!open && lockKind == DungeonDoorLockKind.EnemySeal && RemainingKills <= 0)
-                    closedRenderer.color = Color.Lerp(Color.white, new Color(1f, .58f, .42f),
-                        .08f + Mathf.Sin(Time.time * 3.1f) * .035f);
+                    gate.SetTint(Color.Lerp(Color.white, new Color(1f, .58f, .42f),
+                        .08f + Mathf.Sin(Time.time * 3.1f) * .035f));
                 return;
             }
 
             opening = Mathf.MoveTowards(opening, 1f, Time.deltaTime / .48f);
-            if (closedRenderer != null)
-            {
-                if (opening < .34f) closedRenderer.sprite = DungeonDoorSpriteLibrary.Opening(0);
-                else if (opening < .72f) closedRenderer.sprite = DungeonDoorSpriteLibrary.Opening(1);
-                else closedRenderer.sprite = DungeonDoorSpriteLibrary.Open;
-            }
+            gate.SetOpen(opening);
             if (opening >= .72f && obstacleId != 0)
             {
                 GameManager.Instance.Audio.Contact(ContactSound.Masonry, transform.position, .43f);
@@ -165,16 +153,12 @@ namespace Darkfall.Gameplay
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public static bool ForceOpenNearestForVisualAudit(PlayerController target)
         {
-            var nearest = Nearest(target, out _);
+            var nearest = NearestIncludingOpen(target, out _);
             if (nearest == null) return false;
             nearest.opening = 1f;
             nearest.openingStarted = false;
             nearest.open = true;
-            if (nearest.closedRenderer != null)
-            {
-                nearest.closedRenderer.sprite = DungeonDoorSpriteLibrary.Open;
-                nearest.closedRenderer.color = Color.white;
-            }
+            nearest.gate.SetOpen(1f);
             if (nearest.obstacleId != 0)
             {
                 nearest.dungeon.RemoveDynamicObstacle(nearest.obstacleId);
@@ -194,14 +178,7 @@ namespace Darkfall.Gameplay
             nearest.opening = normalized;
             nearest.openingStarted = false;
             nearest.open = normalized >= 1f;
-            if (nearest.closedRenderer != null)
-            {
-                nearest.closedRenderer.color = Color.white;
-                nearest.closedRenderer.sprite = normalized < .01f ? DungeonDoorSpriteLibrary.Closed :
-                    normalized < .5f ? DungeonDoorSpriteLibrary.Opening(0) :
-                    normalized < .9f ? DungeonDoorSpriteLibrary.Opening(1) :
-                    DungeonDoorSpriteLibrary.Open;
-            }
+            nearest.gate.SetOpen(normalized);
             return true;
         }
 #endif
@@ -213,9 +190,18 @@ namespace Darkfall.Gameplay
             if (target == null) return null;
             foreach (var door in Active)
             {
-                if (door == null || door.open) continue;
-                var current = Vector2.Distance(door.transform.position, target.transform.position);
-                if (current >= distance) continue;
+                if (door == null || door.open || door.openingStarted || !door.isActiveAndEnabled) continue;
+                // Measure to the accessible face. The centre lies inside the closed
+                // blocker and would fail an ordinary line-of-sight test on both sides.
+                var player = (Vector2)target.transform.position;
+                var delta = player - door.closedGate.center;
+                var reach = door.Vertical
+                    ? new Vector2(.24f * Mathf.Sign(delta.x), Mathf.Clamp(delta.y, -.54f, .54f))
+                    : new Vector2(Mathf.Clamp(delta.x, -.54f, .54f), .24f * Mathf.Sign(delta.y));
+                var face = door.closedGate.center + reach;
+                var current = Vector2.Distance(face, player);
+                if (current > InteractionDistance || current >= distance ||
+                    !door.dungeon.HasLineOfSight(player, face)) continue;
                 distance = current;
                 nearest = door;
             }

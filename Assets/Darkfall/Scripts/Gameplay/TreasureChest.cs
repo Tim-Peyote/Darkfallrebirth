@@ -14,6 +14,11 @@ namespace Darkfall.Gameplay
         // be used for this distance.
         private const float InteractionReach = 1.35f;
         private static readonly List<TreasureChest> Active = new List<TreasureChest>();
+        internal static IReadOnlyList<TreasureChest> All => Active;
+        internal bool ShowOnMap => isActiveAndEnabled && (!resolved || System.Array.Exists(Items, item => item != null));
+        internal static bool InCombat(PlayerController target) =>
+            EnemyController.FindNearest(target.transform.position, 150f / 32f) != null;
+
         private PlayerController player;
         private SpriteRenderer spriteRenderer;
         private bool resolved;
@@ -129,7 +134,7 @@ namespace Darkfall.Gameplay
 
         private bool Open(bool allowMimic, bool ignoreCombat)
         {
-            if (!ignoreCombat && EnemyController.FindNearest(player.transform.position, 150f / 32f) != null)
+            if (!ignoreCombat && InCombat(player))
             {
                 GameManager.Instance.ShowMessage("Сундук нельзя открыть в бою");
                 return false;
@@ -208,17 +213,28 @@ namespace Darkfall.Gameplay
 
         public void Take(int index)
         {
-            if (index < 0 || index >= Items.Length || Items[index] == null) return;
-            if (Items[index].kind == ItemKind.Gold)
-            {
-                GameManager.Instance.AddGold(Items[index].quantity);
-                Items[index] = null;
-                Darkfall.UI.InventoryUI.Instance?.Refresh();
-                return;
-            }
-            if (!GameManager.Instance.Inventory.Add(Items[index])) return;
-            Items[index] = null;
+            if (TryTake(index)) Darkfall.UI.InventoryUI.Instance?.Refresh();
+            else if (index >= 0 && index < Items.Length && Items[index] != null)
+                GameManager.Instance.ShowMessage("Рюкзак заполнен");
+        }
+
+        public void TakeAll()
+        {
+            bool remaining = false;
+            for (int i = 0; i < Items.Length; i++)
+                if (Items[i] != null && !TryTake(i)) remaining = true;
+            if (remaining) GameManager.Instance.ShowMessage("Рюкзак заполнен. Остальное хранится в сундуке");
             Darkfall.UI.InventoryUI.Instance?.Refresh();
+        }
+
+        private bool TryTake(int index)
+        {
+            if (index < 0 || index >= Items.Length || Items[index] == null) return false;
+            var item = Items[index];
+            if (item.kind == ItemKind.Gold) GameManager.Instance.AddGold(item.quantity);
+            else if (!GameManager.Instance.Inventory.Add(item)) return false;
+            Items[index] = null;
+            return true;
         }
 
         public bool TakeTo(int index, int backpackIndex)

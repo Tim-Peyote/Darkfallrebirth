@@ -7,6 +7,13 @@ namespace Darkfall.Gameplay
     public sealed class Pickup : MonoBehaviour
     {
         private static Sprite goldSprite;
+        internal static Pickup FloorKey { get; private set; }
+
+        private void OnDestroy()
+        {
+            if (FloorKey == this) FloorKey = null;
+        }
+
         private PlayerController player;
         private ItemInstance item;
         private int gold;
@@ -32,6 +39,7 @@ namespace Darkfall.Gameplay
             var pickup = pickupObject.AddComponent<Pickup>();
             pickup.player = target;
             pickup.item = loot;
+            if (loot != null && loot.IsDungeonKey) FloorKey = pickup;
             pickup.gold = amount;
             pickup.animationPhase = Random.value * Mathf.PI * 2f;
             pickup.visual = new GameObject("Pickup Visual").transform;

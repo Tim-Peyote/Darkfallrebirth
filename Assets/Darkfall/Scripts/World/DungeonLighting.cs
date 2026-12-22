@@ -245,6 +245,7 @@ namespace Darkfall.World
             // The polygon is rebuilt from real dungeon visibility instead of being allowed to
             // wash over an architectural sprite. Both layers share the same wall hit, then the
             // near layer is shortened again to produce distance-dependent illumination.
+            bool inSite = dungeon.HasSemantic(Vector2Int.FloorToInt(origin),DungeonCellSemantic.ChapterSite);
             var changed = false;
             for (var ray = 0; ray < RayCount; ray++)
             {
@@ -256,6 +257,7 @@ namespace Darkfall.World
                 var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
                 directions[ray] = direction;
                 var maximum = DungeonLighting.PlayerVisionRadius(facing, direction, 10.1f, 3.35f);
+                if (inSite) maximum = Mathf.Max(maximum,8.5f);
                 var distance = DungeonLighting.TraceDistance(dungeon, origin, direction, maximum, out var blocked);
                 blockedRays[ray] = blocked;
                 rawDistances[ray] = blocked ? Mathf.Max(.12f, distance - .11f) : distance;
@@ -645,7 +647,7 @@ namespace Darkfall.World
             var variation = new Vector2(Mathf.Cos(bearing),Mathf.Sin(bearing)) * (.018f * Mathf.Sqrt(WeatherDraw()));
             var projectedVelocity = IsoWorld.ProjectDirection(drift + variation);
             var distanceFade = Mathf.InverseLerp(.35f, 7.5f, distance);
-            var alpha = Mathf.Lerp(.13f, .34f, distanceFade) * density;
+            var alpha = Mathf.Lerp(.058f, .18f, distanceFade) * density;
             var emit = new ParticleSystem.EmitParams
             {
                 position = (Vector2)transform.position + projectedOffset,
@@ -683,7 +685,7 @@ namespace Darkfall.World
                     // Dense air accumulates with distance, while the player's light and authored
                     // lamps burn a softer, thinner volume through it. This is independent from the
                     // black visibility curtain and remains visible as moving matter.
-                    var distanceDensity = Mathf.Lerp(.42f, .86f,
+                    var distanceDensity = Mathf.Lerp(.23f, .5f,
                         Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.7f, 8.5f, distance))) * density;
                     // The actor burns a local pocket through independently moving world fog.
                     // This changes particle opacity, never their position, so the cloud does not

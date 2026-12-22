@@ -54,6 +54,7 @@ namespace Darkfall.Editor
             };
             var summaries = CreateSummaries();
             var balance = GameBalance.RuntimeDefault();
+            int previousArea = 0;
 
             try
             {
@@ -65,7 +66,8 @@ namespace Darkfall.Editor
 
                     var depth = sample % 50 + 1;
                     var seed = unchecked(sample * 73856093 ^ depth * 19349663 ^ 0x51F15E);
-                    var dungeon = DungeonGenerator.Generate(balance, depth, seed);
+                    if (depth == 1) previousArea = 0;
+                    var dungeon = DungeonGenerator.Generate(balance, depth, seed, previousArea);
                     var summary = summaries[Mathf.Clamp((depth - 1) / 10, 0, 4)];
                     summary.samples++;
                     summary.minimumRooms = Mathf.Min(summary.minimumRooms, dungeon.Rooms.Count);
@@ -76,8 +78,14 @@ namespace Darkfall.Editor
                     summary.totalFloorCells += CountFloorCells(dungeon);
                     summary.totalHazardCells += dungeon.Hazards.Count;
 
-                    var failures = ValidateSeed(dungeon, depth, seed, out var mainPathLength,
+                    var failures = ValidateSeed(dungeon, depth, seed, previousArea, out var mainPathLength,
                         out var deadEnds, out var reachableCells);
+                    if (depth % 10 != 0)
+                    {
+                        if (dungeon.FloorCellCount <= previousArea)
+                            failures.Add($"Floor shrank from {previousArea} to {dungeon.FloorCellCount}");
+                        previousArea = dungeon.FloorCellCount;
+                    }
                     summary.totalMainPathLength += Mathf.Max(0, mainPathLength);
                     summary.totalDeadEnds += deadEnds;
                     summary.totalReachableCells += reachableCells;
@@ -92,6 +100,7 @@ namespace Darkfall.Editor
                         width = dungeon.Width,
                         height = dungeon.Height,
                         floorCells = CountFloorCells(dungeon),
+                        siteCells = dungeon.Site?.Count ?? 0,
                         hazardCells = dungeon.Hazards.Count,
                         mainPathLength = mainPathLength,
                         loopConnections = dungeon.GenerationInfo?.loopConnections ?? 0,
@@ -145,7 +154,7 @@ namespace Darkfall.Editor
             return report;
         }
 
-        private static List<string> ValidateSeed(DungeonData dungeon, int depth, int seed,
+        private static List<string> ValidateSeed(DungeonData dungeon, int depth, int seed, int previousArea,
             out int mainPathLength, out int deadEnds, out int reachableCells)
         {
             var failures = new List<string>();
@@ -231,7 +240,7 @@ namespace Darkfall.Editor
                 var duplicateBalance = GameBalance.RuntimeDefault();
                 try
                 {
-                    var duplicate = DungeonGenerator.Generate(duplicateBalance, depth, seed);
+                    var duplicate = DungeonGenerator.Generate(duplicateBalance, depth, seed, previousArea);
                     if (!SameLayout(dungeon, duplicate)) failures.Add("Same depth and seed produced a different layout");
                 }
                 finally
@@ -569,6 +578,7 @@ namespace Darkfall.Editor
         public int width;
         public int height;
         public int floorCells;
+        public int siteCells;
         public int hazardCells;
         public int mainPathLength;
         public int loopConnections;

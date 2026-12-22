@@ -57,6 +57,7 @@ namespace Darkfall.World
         [SerializeField] private bool followDungeonSurface = true;
         private Renderer[] renderers;
         private int[] rendererOffsets;
+        public Vector2 PoseOffset { get; set; }
         public float VisualLift { set => elevation = value; }
         public Vector2 LogicalPosition => logicalOwner != null ? (Vector2)logicalOwner.position : Vector2.zero;
 
@@ -80,7 +81,7 @@ namespace Darkfall.World
             var surface = followDungeonSurface && dungeon != null
                 ? dungeon.SurfaceHeight(logicalOwner.position)
                 : 0f;
-            transform.position = IsoWorld.Project(logicalOwner.position, elevation + surface);
+            transform.position = IsoWorld.Project(logicalOwner.position, elevation + surface) + (Vector3)PoseOffset;
             if (renderers == null) CacheRenderers();
             var order = IsoWorld.SortingOrder(logicalOwner.position, sortingOffset);
             for (var i = 0; i < renderers.Length; i++)

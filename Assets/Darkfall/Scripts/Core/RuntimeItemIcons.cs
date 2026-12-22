@@ -12,6 +12,7 @@ namespace Darkfall.Core
         public static Sprite Get(ItemInstance item)
         {
             if (item == null) return null;
+            if (item.IsDungeonKey) return ItemSpriteAtlas.Get("gate_key");
             var key = item.baseId + ":" + item.rarity;
             if (Cache.TryGetValue(key, out var sprite)) return sprite;
             sprite = ItemSpriteAtlas.Get(item.baseId);

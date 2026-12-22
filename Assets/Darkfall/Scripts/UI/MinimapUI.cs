@@ -3,6 +3,7 @@ using Darkfall.Gameplay;
 using Darkfall.World;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 
 namespace Darkfall.UI
 {
@@ -19,12 +20,54 @@ namespace Darkfall.UI
         private int textureSize;
         private Color32[] colors;
         private float nextRefresh;
+        private Text guidance;
+        private Vector2Int? pin;
+        private static readonly Color32 PinColor = new Color32(114, 195, 255, 255);
 
-        public void Initialize(GameManager manager, RawImage image, RawImage fullMap)
+        public void Initialize(GameManager manager, RawImage image, RawImage fullMap, Text help)
         {
             game = manager;
             target = image;
             atlas = fullMap;
+            guidance = help;
+            var click = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
+            click.callback.AddListener(data => OnChartClick((PointerEventData)data));
+            atlas.gameObject.AddComponent<EventTrigger>().triggers.Add(click);
+        }
+
+        public void ClearPin()
+        {
+            pin = null;
+            RefreshMap();
+        }
+
+        private void OnChartClick(PointerEventData pointer)
+        {
+            if (pointer.button == PointerEventData.InputButton.Right) { ClearPin(); return; }
+            if (pointer.button != PointerEventData.InputButton.Left || drawn != game.Dungeon) return;
+            var rect = atlas.rectTransform;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, pointer.position,
+                pointer.pressEventCamera, out var local)) return;
+            var uv = Rect.NormalizedToPoint(atlas.uvRect, Rect.PointToNormalized(rect.rect, local));
+            var cell = Unproject(uv * textureSize, width, height);
+            if (!TryPin(cell)) guidance.text = "Отметьте доступную клетку в исследованной части этажа";
+        }
+
+        public bool TryPin(Vector2Int cell)
+        {
+            if (drawn == null || !drawn.IsFloor(cell.x, cell.y) ||
+                (!drawn.MapSurveyed && !drawn.IsExplored(cell.x, cell.y)) ||
+                !drawn.CanOccupy(drawn.CellCenter(cell), .15f)) return false;
+            pin = cell;
+            RefreshMap();
+            return true;
+        }
+
+        public static Vector2Int Unproject(Vector2 pixel, int w, int h)
+        {
+            float difference = pixel.x / CellScale - h;
+            float sum = w + h - 1 - pixel.y / CellScale;
+            return Vector2Int.RoundToInt(new Vector2(sum + difference, sum - difference) * .5f);
         }
 
         private void Update()
@@ -36,6 +79,7 @@ namespace Darkfall.UI
 
         public void RefreshMap()
         {
+            if (drawn != game.Dungeon) pin = null;
             drawn = game.Dungeon;
             nextRefresh = Time.unscaledTime + .15f;
             if (texture == null || width != game.Dungeon.Width || height != game.Dungeon.Height) Rebuild();
@@ -77,10 +121,28 @@ namespace Darkfall.UI
                     tint = new Color32(188, 152, 108, 255);
                 SetCell(colors, x, y, tint);
             }
+            foreach (var door in DungeonDoor.All)
+            {
+                if (door == null || !door.isActiveAndEnabled || door.IsOpen || !Known(door.transform.position)) continue;
+                var cell = Vector2Int.FloorToInt(door.transform.position);
+                var p = ProjectCell(cell.x, cell.y);
+                var color = door.Locked ? new Color32(211,149,252,255) : new Color32(173,187,196,255);
+                for (int i = -3; i <= 3; i++)
+                    Paint(colors, p.x + i, p.y + (door.Vertical ? i : -i), color, 1);
+            }
+            foreach (var box in TreasureChest.All)
+                if (box != null && box.ShowOnMap && Known(box.transform.position))
+                    SetMarker(colors, box.transform.position, new Color32(237,204,144,255));
+            var key = Pickup.FloorKey;
+            if (key != null && key.isActiveAndEnabled && Known(key.transform.position))
+                SetMarker(colors, key.transform.position, new Color32(211,149,252,255));
+            if (game.Encounter != null && Known(game.Encounter.Anchor) &&
+                (!game.Encounter.Resolved || drawn.Site.Chapter == 4))
+                SetMarker(colors, game.Encounter.Anchor, new Color32(255,235,202,255));
             if (game.Landmark != null && !game.Landmark.Spent)
             {
                 var point = game.Landmark.transform.position;
-                if (game.Dungeon.IsExplored(Mathf.FloorToInt(point.x), Mathf.FloorToInt(point.y)))
+                if (Known(point))
                     SetMarker(colors, point, new Color32(92, 207, 197, 255));
             }
             foreach (var enemy in EnemyController.Living)
@@ -96,6 +158,20 @@ namespace Darkfall.UI
                     SetMarker(colors, portal.transform.position, new Color32(245, 126, 35, 255));
             }
             var position = game.Player.transform.position;
+            if (pin.HasValue)
+            {
+                var cell = pin.Value;
+                var pixel = ProjectCell(cell.x, cell.y);
+                for (int i = -7; i <= 7; i++)
+                {
+                    int radius = 7 - Mathf.Abs(i);
+                    Paint(colors, pixel.x + i, pixel.y + radius, PinColor, 1);
+                    Paint(colors, pixel.x + i, pixel.y - radius, PinColor, 1);
+                }
+                if (atlas.gameObject.activeInHierarchy)
+                    guidance.text = $"МЕТКА    ·    {Vector2.Distance(position, drawn.CellCenter(cell)):0.0} кл.    ·    Нажмите на карту, чтобы переместить";
+            }
+            else guidance.text = "Нажмите на исследованную часть карты, чтобы поставить метку";
             SetMarker(colors, position, new Color32(255, 219, 122, 255));
             var center = ProjectCell(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y));
             var heading = IsoWorld.ProjectDirection(game.Player.FacingDirection);
@@ -115,6 +191,9 @@ namespace Darkfall.UI
             float scale = 1f / textureSize;
             return new Rect((x - size / 2) * scale, (y - size / 2) * scale, size * scale, size * scale);
         }
+
+        private bool Known(Vector2 position) => drawn.MapSurveyed ||
+            drawn.IsExplored(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y));
 
         private bool IsVisible(Vector2 position) =>
             game.Dungeon.IsVisible(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y));

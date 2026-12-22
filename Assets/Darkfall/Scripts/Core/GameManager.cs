@@ -14,6 +14,7 @@ namespace Darkfall.Core
         public GameBalance Balance { get; private set; }
         public DungeonData Dungeon { get; private set; }
         public PlayerController Player { get; private set; }
+        public ChapterEncounter Encounter { get; private set; }
         public ChapterLandmark Landmark { get; private set; }
         public AudioService Audio { get; private set; }
         public bool IsPaused { get; private set; } = true;
@@ -39,6 +40,7 @@ namespace Darkfall.Core
         private Transform levelRoot;
         private RuntimeUI runtimeUI;
         private int runSeed;
+        private int previousArea, previousOrdinaryDepth;
         private readonly Dictionary<string, int> shopPurchases = new Dictionary<string, int>();
         private bool[] shopOfferSold = Array.Empty<bool>();
         private bool blockingModal;
@@ -122,15 +124,56 @@ namespace Darkfall.Core
             if (quickSlot >= 0) Inventory.UseQuickSlot(quickSlot, Player);
         }
 
+        internal enum Focus { None, Door, Exit, Landmark, Chest, Vessel, Encounter }
+
+        // Both the HUD and E resolve the same reachable target. An unusable lock
+        // cannot hide an available chest or a shrine next to it.
+        internal Focus Nearby(out string hint)
+        {
+            hint = "";
+            if (Player == null || IsPaused || Player.IsStunned || Player.Health <= 0) return Focus.None;
+            if (Encounter != null)
+            {
+                string action = Encounter.Hint;
+                if (!string.IsNullOrEmpty(action)) { hint = action; return Focus.Encounter; }
+            }
+            var door = DungeonDoor.HintNearest(Player);
+            bool exit = ExitPortal.DistanceToNearest(Player) <= 1.45f;
+            bool chest = TreasureChest.DistanceToNearest(Player) <= 1.35f;
+            if (Landmark != null && Landmark.InReach)
+            {
+                hint = Landmark.Hint;
+                return Focus.Landmark;
+            }
+            if (chest && !TreasureChest.InCombat(Player))
+            {
+                hint = "[E] ОТКРЫТЬ СУНДУК";
+                return Focus.Chest;
+            }
+            if (door.StartsWith("[E]", StringComparison.Ordinal)) { hint = door; return Focus.Door; }
+            if (exit && !GuardianAlive)
+            {
+                hint = EnemyController.Count > 0 ? $"[E] СПУСТИТЬСЯ  ·  ВРАГОВ ОСТАНЕТСЯ {EnemyController.Count}" :
+                    "[E] СПУСТИТЬСЯ ГЛУБЖЕ";
+                return Focus.Exit;
+            }
+            if (VesselInReach) { hint = "[E] РАЗБИТЬ СОСУД"; return Focus.Vessel; }
+            if (door.Length > 0) { hint = door; return Focus.Door; }
+            if (chest) { hint = "СУНДУК НЕДОСТУПЕН В БОЮ"; return Focus.Chest; }
+            if (exit) { hint = "ПОБЕДИТЕ СТРАЖА ГЛУБИНЫ"; return Focus.Exit; }
+            return Focus.None;
+        }
+
         public void Interact(bool alternate = false)
         {
-            if (Player == null || IsPaused || Player.IsStunned || Player.Health <= 0) return;
-            if (!string.IsNullOrEmpty(DungeonDoor.HintNearest(Player))) DungeonDoor.InteractNearest(Player);
-            else if (ExitPortal.DistanceToNearest(Player) <= 1.45f) ExitPortal.InteractNearest(Player);
-            else if (Landmark == null || !Landmark.Activate(alternate))
+            switch (Nearby(out _))
             {
-                if (TreasureChest.DistanceToNearest(Player) <= 1.35f) TreasureChest.InteractNearest(Player);
-                else Disturb(Player.transform.position, 1.2f);
+                case Focus.Encounter: Encounter.Activate(); break;
+                case Focus.Landmark: Landmark.Activate(alternate); break;
+                case Focus.Door: DungeonDoor.InteractNearest(Player); break;
+                case Focus.Exit: ExitPortal.InteractNearest(Player); break;
+                case Focus.Chest: TreasureChest.InteractNearest(Player); break;
+                case Focus.Vessel: Disturb(Player.transform.position, 1.2f); break;
             }
         }
 
@@ -171,6 +214,7 @@ namespace Darkfall.Core
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             DeveloperGodMode = false;
 #endif
+            previousArea = previousOrdinaryDepth = 0;
             Depth = 1;
             Gold = 0;
             SessionKills = 0;
@@ -207,7 +251,15 @@ namespace Darkfall.Core
             EnemyController.ClearRegistry();
             GameInput.Reset();
             levelRoot = new GameObject("Generated Level").transform;
-            Dungeon = DungeonGenerator.Generate(Balance, Depth, unchecked(runSeed + Depth * DungeonSetPieceFitter.SeedStep));
+            int baseline = Depth == previousOrdinaryDepth + 1 ||
+                Depth == previousOrdinaryDepth + 2 && (Depth - 1) % Balance.bossEveryLevels == 0 ? previousArea : 0;
+            Dungeon = DungeonGenerator.Generate(Balance, Depth,
+                unchecked(runSeed + Depth * DungeonSetPieceFitter.SeedStep), baseline);
+            if (Depth % Balance.bossEveryLevels != 0)
+            {
+                previousArea = Dungeon.FloorCellCount;
+                previousOrdinaryDepth = Depth;
+            }
             dungeonView = new GameObject("Dungeon").AddComponent<DungeonView>();
             dungeonView.transform.SetParent(levelRoot, false);
             dungeonView.Build(Dungeon, Depth);
@@ -220,12 +272,14 @@ namespace Darkfall.Core
             var elevationVeil = new GameObject("Elevation Depth Atmosphere").AddComponent<ElevationDepthVeil>();
             elevationVeil.transform.SetParent(levelRoot, false);
             elevationVeil.Initialize(Dungeon, Player.transform);
+            Inventory.DiscardExpiredKeys(Depth);
             DungeonDoor.SpawnRequiredKeys(Player, Dungeon);
             Landmark = Dungeon.TryGetSetPiece(DungeonSetPieceKind.BiomeLandmark, out var landmark)
                 ? ChapterLandmark.Spawn(this, landmark.Anchor) : null;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (DeveloperGodMode) Player.SetDeveloperInvincible(true);
 #endif
+            Encounter = ChapterEncounter.Spawn(this);
             // Visibility must reveal the landing room before authored lights inspect it. Building
             // lights first made them start at zero and visibly "switch on" a fraction of a second
             // after entering every floor.
@@ -1010,6 +1064,7 @@ namespace Darkfall.Core
                 var oldHero = SelectedHero;
                 var start = Time.realtimeSinceStartup;
                 var testedVessels = 0;
+                int testedSites = 0, lastArea = 0;
                 foreach (var hero in new[] { HeroClass.Mage, HeroClass.Warrior, HeroClass.Rogue })
                 for (var depth = 1; depth <= 50; depth++)
                 {
@@ -1027,8 +1082,12 @@ namespace Darkfall.Core
                     if (GuardianAlive)
                         Check(Vector2.Distance(floorGuardian.transform.position, ExitPortal.Active.transform.position) >= 2f,
                             $"depth {depth}: guardian covers the exit");
+                    if (depth == 1) lastArea = 0;
                     if (!GuardianAlive)
                     {
+                        Check(Dungeon.FloorCellCount > lastArea,
+                            $"depth {depth}: generated area shrank or stalled");
+                        lastArea = Dungeon.FloorCellCount;
                         Check(EnemyController.Count == EnemyBudgetForDepth(Balance, depth),
                             $"depth {depth}: population below the planned budget");
                         var dressing = dungeonView.Dressing;
@@ -1053,10 +1112,28 @@ namespace Darkfall.Core
                     GameInput.TouchAbilityRequested = true;
                     yield return null;
                     Check(Player.AbilityCooldownRemaining > 0, $"depth {depth}: class ability failed");
+                    if (Dungeon.Site != null && Encounter != null)
+                    {
+                        var site = Dungeon.Site;
+                        Check(!Encounter.Activate(), $"depth {depth}: encounter accepted input from the entrance");
+                        var approach = site.Chapter switch
+                        {
+                            1 => site.At(1-site.Extent,2),
+                            2 => site.At(-1,2),
+                            4 => site.At(0,1),
+                            _ => site.At(0,site.Extent)
+                        };
+                        Player.transform.position = approach;
+                        Check(Dungeon.CanOccupy(approach,.28f) && Nearby(out _) == Focus.Encounter &&
+                              Encounter.Activate() && !Encounter.Activate(),
+                            $"depth {depth}: unavailable or repeatable interaction {Encounter.Title}");
+                        testedSites++;
+                    }
                 }
                 SelectedHero = oldHero;
+                Check(testedSites >= 120, $"Only {testedSites} chapter interactions on 135 regular floors");
                 Check(testedVessels > 0, "no breakable vessels appeared in the entire campaign");
-                Debug.Log($"DARKFALL_FLOORS: 50 depths x 3 classes, 150 floors, {testedVessels} shatter checks in {Time.realtimeSinceStartup - start:F1}s");
+                Debug.Log($"DARKFALL_FLOORS: 50 depths x 3 classes, 150 floors, {testedSites} chapter interactions, {testedVessels} shatter checks in {Time.realtimeSinceStartup - start:F1}s");
             }
 
             Save.topRecords.Clear();

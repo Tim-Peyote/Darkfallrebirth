@@ -21,11 +21,25 @@ def check(report):
     def mean(depth, field):
         return statistics.mean(r[field] for r in depths[depth])
 
+    # Compare consecutive ordinary floors in each simulated run and keep
+    # the previous area across boss arenas. A rising average can hide regressions.
+    previous = 0
+    for sample, row in enumerate(rows):
+        if row["sample"] != sample or row["depth"] != sample % 50 + 1:
+            raise ValueError(f"Unexpected sample order at {sample}")
+        if row["depth"] == 1:
+            previous = 0
+        if row["depth"] % 10 == 0:
+            continue
+        if row["floorCells"] <= previous:
+            raise ValueError(f"Run {sample // 50}, depth {row['depth']}: "
+                             f"area {previous} -> {row['floorCells']}")
+        previous = row["floorCells"]
+
     previous = 0
     results = []
     for first in range(1, 51, 10):
-        # The tenth depth is a purpose-built guardian arena. Natural procedural
-        # variance can produce small local dips between consecutive normal floors.
+        # Every tenth depth is a purpose-built guardian arena.
         ordinary = range(first, first + 9)
         area = [mean(d, "floorCells") for d in ordinary]
         if area[0] <= previous or min(area[-3:]) <= max(area[:3]):

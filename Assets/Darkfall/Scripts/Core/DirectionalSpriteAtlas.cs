@@ -9,7 +9,7 @@ namespace Darkfall.Core
     {
         private const int Columns = 8;
         // Passing poses bracket the two longer strides in each authored profile.
-        private static readonly int[] Breathing = { 0, 0, 1, 2, 2, 1, 0, 3, 3, 0 };
+        private static readonly int[] Breathing = { 0, 0, 1, 2, 3, 3, 2, 1 };
         private static readonly int[] Stride = { 1, 2, 4, 3 };
         private static readonly string[] HeroRows = { "down", "right", "left", "up" };
         private static readonly Dictionary<string, Sprite[]> Cache = new Dictionary<string, Sprite[]>();
@@ -66,7 +66,8 @@ namespace Darkfall.Core
 
         public static bool HasCompleteHeroLayout(string hero) =>
             FrameMetrics.Get("hero-" + hero)?.frames?.Length == 4 * 8 * 7 &&
-            FrameMetrics.Get("hero-" + hero + "-idle")?.frames?.Length == 4 * 4 * 7;
+            FrameMetrics.Get("hero-" + hero + "-idle")?.frames?.Length == 4 * 4 * 7 &&
+            FrameMetrics.Get("hero-" + hero + "-strike")?.frames?.Length == 3 * 6 * 7;
 
         public static bool HasEnemyDirectionConvention(string sheet) =>
             EnemyRightRows.ContainsKey(sheet) || FrameMetrics.Get(sheet)?.frames?.Length == 84;
@@ -98,13 +99,27 @@ namespace Darkfall.Core
 
             var row = Mathf.Abs(facing.x) > Mathf.Abs(facing.y)
                 ? (facing.x < 0f ? 2 : 1) : facing.y > 0f ? 3 : 0;
-            if (motion == CharacterMotion.Idle && time >= .38f)
+            if (motion == CharacterMotion.Attack)
+            {
+                var swing = Load(hero == "hero-warrior" ? "hero-warrior-strike" :
+                    hero == "hero-rogue" ? "hero-rogue-strike" : "hero-mage-strike");
+                if (swing != null)
+                {
+                    var band = row == 3 ? 2 : row == 0 ? 0 : 1;
+                    flipX = row == 2;
+                    var phase = time < .038f ? 0 : time < .08f ? 1 : time < .12f ? 2 :
+                        time < .162f ? 3 : time < .208f ? 4 : 5;
+                    sprite = swing[band * 6 + phase];
+                    return true;
+                }
+            }
+            if (motion == CharacterMotion.Idle)
             {
                 var rest = Load(hero == "hero-warrior" ? "hero-warrior-idle" :
                     hero == "hero-rogue" ? "hero-rogue-idle" : "hero-mage-idle");
                 if (rest != null)
                 {
-                    sprite = rest[row * 4 + Breathing[Mathf.FloorToInt((time - .38f) * 4f) % Breathing.Length]];
+                    sprite = rest[row * 4 + Breathing[Mathf.FloorToInt(time * 4f) % Breathing.Length]];
                     return sprite != null;
                 }
             }
@@ -186,7 +201,12 @@ namespace Darkfall.Core
             var layout = FrameMetrics.Get(sheet);
             if (layout == null) return null;
             var result = layout.Slice(texture);
-            if (sheet.StartsWith("hero-", System.StringComparison.Ordinal))
+            if (result.Length == 18)
+            {
+                for (int i = 0; i < result.Length; i++)
+                    result[i].name = $"{sheet}-{HeroRows[i / 6 == 2 ? 3 : i / 6]}-{i % 6}";
+            }
+            else if (sheet.StartsWith("hero-", System.StringComparison.Ordinal))
             {
                 var width = result.Length / HeroRows.Length;
                 for (var i = 0; i < result.Length; i++)

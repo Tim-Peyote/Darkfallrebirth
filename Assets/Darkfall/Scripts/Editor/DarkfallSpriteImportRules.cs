@@ -9,6 +9,7 @@ namespace Darkfall.Editor
         private const string Items = "Assets/Darkfall/Resources/Sprites/Items/Individual/";
 
         private bool NewAtlas =>
+            assetPath.StartsWith("Assets/Darkfall/Resources/Art/Scene", System.StringComparison.Ordinal) ||
             assetPath.StartsWith("Assets/Darkfall/Resources/Sprites/Directional/hero-", System.StringComparison.Ordinal) ||
             assetPath == "Assets/Darkfall/Resources/Art/Sorcery.png" ||
             assetPath == "Assets/Darkfall/Resources/Art/ChapterDetails.png" ||
@@ -24,12 +25,15 @@ namespace Darkfall.Editor
             for (var i = 0; i < pixels.Length; i++)
                 if (pixels[i].a < 24) pixels[i].a = 0;
             texture.SetPixels32(pixels);
-            texture.Apply(false);
+            texture.Apply(texture.mipmapCount > 1);
         }
 
         private void OnPreprocessTexture()
         {
-            if (assetPath == "Assets/Darkfall/Resources/Art/VaultFacades.png" ||
+            if (assetPath == "Assets/Darkfall/Resources/Art/ChapterDepths.png" ||
+                assetPath == "Assets/Darkfall/Resources/Art/ChapterPaving.png" ||
+                assetPath == "Assets/Darkfall/Resources/Art/GateLeaves.png" ||
+                assetPath == "Assets/Darkfall/Resources/Art/VaultFacades.png" ||
                 assetPath == "Assets/Darkfall/Resources/Art/VaultReliefs.png" ||
                 assetPath == "Assets/Darkfall/Resources/Art/StoneCourses.png" ||
                 assetPath == "Assets/Darkfall/Resources/Art/VaultPiers.png")
@@ -56,7 +60,8 @@ namespace Darkfall.Editor
             importer.textureType = TextureImporterType.Default;
             importer.alphaSource = TextureImporterAlphaSource.FromInput;
             importer.alphaIsTransparency = true;
-            importer.mipmapEnabled = false;
+            importer.mipmapEnabled = assetPath.StartsWith("Assets/Darkfall/Resources/Art/Scene",
+                System.StringComparison.Ordinal);
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.filterMode = FilterMode.Bilinear;
             importer.textureCompression = TextureImporterCompression.Uncompressed;

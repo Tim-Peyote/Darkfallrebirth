@@ -151,7 +151,7 @@ namespace Darkfall.UI
             var scaler = canvasObject.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920, 1080);
-            scaler.matchWidthOrHeight = 0.5f;
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             scaler.referencePixelsPerUnit = 100;
             canvasObject.AddComponent<GraphicRaycaster>();
         }
@@ -189,11 +189,11 @@ namespace Darkfall.UI
             mark.texture = Resources.Load<Texture2D>("Art/Wordmark");
             mark.raycastTarget = false;
             SetRect(mark.rectTransform, Vector2.one * .5f, Vector2.one * .5f, new Vector2(531, 177), new Vector2(18, 250));
-            AddButton(rail.transform, "НОВАЯ ИГРА", new Vector2(18, 78), new Vector2(370, 68), ShowHeroSelect,
+            AddButton(rail.transform, "НОВАЯ ИГРА", new Vector2(18, 87), new Vector2(370, 68), ShowHeroSelect,
                 new Color(.9f, .55f, .18f));
-            AddButton(rail.transform, "НАСТРОЙКИ", new Vector2(18, -6), new Vector2(370, 60), ShowSettings);
-            AddButton(rail.transform, "РЕКОРДЫ", new Vector2(18, -80), new Vector2(370, 60), ShowRecords);
-            AddButton(rail.transform, "ВЫХОД", new Vector2(18, -154), new Vector2(370, 60), QuitGame);
+            AddButton(rail.transform, "НАСТРОЙКИ", new Vector2(18, 3), new Vector2(370, 60), ShowSettings);
+            AddButton(rail.transform, "РЕКОРДЫ", new Vector2(18, -81), new Vector2(370, 60), ShowRecords);
+            AddButton(rail.transform, "ВЫХОД", new Vector2(18, -165), new Vector2(370, 60), QuitGame);
             titleStats = AddText(rail.transform, "",
                 16, new Vector2(18, -346), new Vector2(510, 34), new Color(.71f, .65f, .54f), TextAnchor.MiddleCenter);
 
@@ -292,31 +292,31 @@ namespace Darkfall.UI
 
             var pauseButton = AddButton(hud.transform, "II", Vector2.zero, new Vector2(58, 58), game.TogglePause);
             DarkFantasyHudSkin.Apply(pauseButton.GetComponent<Image>(), DarkFantasyHudSkin.PauseButton);
-            var utilityButtonSize = Application.isMobilePlatform ? new Vector2(52, 52) : new Vector2(50, 50);
-            var pausePosition = Application.isMobilePlatform ? new Vector2(-226, -28) : new Vector2(-80, -251);
+            var utilityButtonSize = new Vector2(76, 76);
+            var pausePosition = Application.isMobilePlatform ? new Vector2(-259, -50) : new Vector2(-64, -270);
             SetRect(pauseButton.GetComponent<RectTransform>(), new Vector2(1, 1), new Vector2(1, 1), utilityButtonSize, pausePosition);
             var inventoryButton = AddButton(hud.transform, "I", Vector2.zero, new Vector2(58, 58), () => InventoryUI.Instance?.Toggle());
             DarkFantasyHudSkin.Apply(inventoryButton.GetComponent<Image>(), DarkFantasyHudSkin.InventoryButton);
-            var inventoryPosition = Application.isMobilePlatform ? new Vector2(-286, -28) : new Vector2(-140, -251);
+            var inventoryPosition = Application.isMobilePlatform ? new Vector2(-344, -50) : new Vector2(-150, -270);
             SetRect(inventoryButton.GetComponent<RectTransform>(), new Vector2(1, 1), new Vector2(1, 1), utilityButtonSize, inventoryPosition);
 
             var quickBar = Panel("Quick Slots", hud.transform, Color.clear);
             DarkFantasyHudSkin.Apply(quickBar.GetComponent<Image>(), DarkFantasyHudSkin.Quickbar);
             var quickAnchor = new Vector2(.5f, 0);
-            var quickPosition = Application.isMobilePlatform ? new Vector2(0, 56) : new Vector2(0, 52);
-            var quickSize = Application.isMobilePlatform ? new Vector2(360, 108) : new Vector2(420, 82);
+            var quickPosition = Application.isMobilePlatform ? new Vector2(0, 56) : new Vector2(0, 58);
+            var quickSize = Application.isMobilePlatform ? new Vector2(360, 108) : new Vector2(448, 98);
             SetRect(quickBar.GetComponent<RectTransform>(), quickAnchor, quickAnchor, quickSize, quickPosition);
             for (var i = 0; i < 3; i++)
             {
                 var index = i;
-                var slotSize = Application.isMobilePlatform ? 72f : 58f;
+                const float slotSize = 76f;
                 var quick = AddButton(quickBar.transform, $"{i + 1}\n—", Vector2.zero, new Vector2(slotSize, slotSize),
                     () => { game.Inventory.UseQuickSlot(index, game.Player); Refresh(); });
                 DarkFantasySkin.Apply(quick.GetComponent<Image>(), DarkFantasySkin.Slot);
                 SetRect(quick.GetComponent<RectTransform>(), new Vector2(.5f, .5f), new Vector2(.5f, .5f),
                     new Vector2(slotSize, slotSize), Application.isMobilePlatform
                         ? new Vector2(-120 + i * 80, 0)
-                        : new Vector2(-137 + i * 70, 0));
+                        : new Vector2(-158 + i * 88, 0));
                 quickSlotTexts[i] = quick.GetComponentInChildren<Text>();
                 quickSlotTexts[i].fontSize = 16;
                 quickSlotTexts[i].alignment = TextAnchor.LowerCenter;
@@ -338,7 +338,7 @@ namespace Darkfall.UI
                 divider.GetComponent<Image>().raycastTarget = false;
                 ability.transform.SetParent(quickBar.transform, false);
                 SetRect(ability.GetComponent<RectTransform>(), new Vector2(.5f, .5f), new Vector2(.5f, .5f),
-                    new Vector2(70, 70), new Vector2(139, 0));
+                    new Vector2(78, 78), new Vector2(144, 0));
             }
             ability.transform.SetAsLastSibling();
 
@@ -400,14 +400,18 @@ namespace Darkfall.UI
             var sheet = new GameObject("Survey",typeof(RectTransform),typeof(RawImage)).GetComponent<RawImage>();
             sheet.transform.SetParent(chart.transform,false);
             SetRect(sheet.rectTransform, Vector2.one * .5f, Vector2.one * .5f,
-                new Vector2(690,690),new Vector2(0,20));
-            AddText(chart.transform, "<color=#FFDB7A>ВЫ</color>      <color=#EB5650>ВРАГ</color>      " +
-                "<color=#5CCFC5>СВЯТЫНЯ</color>      <color=#F57E23>ВЫХОД</color>", 19,
-                new Vector2(0,-351), new Vector2(750,38), Color.white, TextAnchor.MiddleCenter);
-            AddButton(chart.transform, Application.isMobilePlatform ? "ЗАКРЫТЬ" : "ЗАКРЫТЬ   [M]",
-                new Vector2(0,-410),new Vector2(360,58),ToggleMap);
+                new Vector2(632,632), new Vector2(0,54));
+            AddText(chart.transform, "<color=#FFDB7A>ВЫ</color>    <color=#EB5650>ВРАГ</color>    " +
+                "<color=#5CCFC5>СВЯТЫНЯ</color>    <color=#F57E23>ВЫХОД</color>    " +
+                "<color=#EDCC90>СУНДУК</color>    <color=#ADBBC4>ДВЕРЬ</color>    <color=#D395FC>ЗАМОК</color>    <color=#FFEBCA>СОБЫТИЕ</color>", 17,
+                new Vector2(0,-289), new Vector2(798,38), Color.white, TextAnchor.MiddleCenter);
+            var guidance = AddText(chart.transform, "", 20, new Vector2(0,-335), new Vector2(774,42),
+                new Color(.69f,.82f,.91f), TextAnchor.MiddleCenter);
             minimap = minimapObject.AddComponent<MinimapUI>();
-            minimap.Initialize(game, minimapObject.GetComponent<RawImage>(),sheet);
+            minimap.Initialize(game, minimapObject.GetComponent<RawImage>(), sheet, guidance);
+            AddButton(chart.transform, "СНЯТЬ МЕТКУ", new Vector2(-175,-405), new Vector2(320,76), minimap.ClearPin);
+            AddButton(chart.transform, Application.isMobilePlatform ? "ЗАКРЫТЬ" : "ЗАКРЫТЬ   [M]",
+                new Vector2(175,-405), new Vector2(320,76), ToggleMap);
             map.SetActive(false);
         }
 
@@ -415,12 +419,12 @@ namespace Darkfall.UI
         {
             if (game.Player == null || game.IsBlockingModal || (!MapOpen && game.IsPaused)) return;
             var opening = !MapOpen;
+            map.SetActive(opening);
             if (opening)
             {
                 mapTitle.text = $"{DungeonVisualProfile.ForDepth(game.Depth).DisplayName}   ·   ГЛУБИНА {game.Depth}";
                 minimap.RefreshMap();
             }
-            map.SetActive(opening);
             game.PauseForModal(opening);
         }
 
@@ -962,26 +966,12 @@ namespace Darkfall.UI
                 statusPanel.GetComponent<RectTransform>().sizeDelta = new Vector2(panelWidth, 50);
                 statusEffects.rectTransform.sizeDelta = new Vector2(panelWidth - 36, 30);
             }
-            var portalDistance = ExitPortal.DistanceToNearest(game.Player);
-            var chestDistance = TreasureChest.DistanceToNearest(game.Player);
-            var doorHint = DungeonDoor.HintNearest(game.Player);
-            if (!string.IsNullOrEmpty(doorHint))
-                interactionHint.text = doorHint;
-            else if (portalDistance <= 1.45f)
-                interactionHint.text = game.GuardianAlive ? "ПОБЕДИТЕ СТРАЖА ГЛУБИНЫ" : EnemyController.Count > 0
-                    ? $"[E] СПУСТИТЬСЯ  ·  ВРАГОВ ОСТАНЕТСЯ {EnemyController.Count}"
-                    : "[E] СПУСТИТЬСЯ ГЛУБЖЕ";
-            else if (game.Landmark != null && game.Landmark.InReach)
-                interactionHint.text = game.Landmark.Hint;
-            else
-                interactionHint.text = chestDistance <= 1.35f
-                    ? (EnemyController.FindNearest(game.Player.transform.position, 150f / 32f) == null ? "[E] ОТКРЫТЬ СУНДУК" : "СУНДУК НЕДОСТУПЕН В БОЮ")
-                    : game.VesselInReach ? "[E] РАЗБИТЬ СОСУД" : "";
+            var focus = game.Nearby(out var hint);
+            interactionHint.text = hint;
             var hasHint = !string.IsNullOrEmpty(interactionHint.text);
             if (touchPrimary != null && hasHint)
             {
-                var choice = string.IsNullOrEmpty(doorHint) && portalDistance > 1.45f &&
-                             game.Landmark != null && game.Landmark.InReach;
+                var choice = focus == GameManager.Focus.Landmark;
                 var interactive = interactionHint.text.StartsWith("[E] ");
                 touchPrimary.transform.parent.gameObject.SetActive(interactive);
                 touchAlternate.transform.parent.gameObject.SetActive(choice);
@@ -1112,6 +1102,7 @@ namespace Darkfall.UI
 
         private GameObject AddButton(Transform parent, string label, Vector2 position, Vector2 dimensions, UnityEngine.Events.UnityAction action, Color? color = null)
         {
+            dimensions.y = Mathf.Max(76f, dimensions.y);
             var buttonObject = new GameObject(label, typeof(RectTransform), typeof(Image), typeof(Button));
             buttonObject.transform.SetParent(parent, false);
             SetRect(buttonObject.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), dimensions, position);

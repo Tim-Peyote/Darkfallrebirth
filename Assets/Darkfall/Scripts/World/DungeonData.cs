@@ -185,7 +185,8 @@ namespace Darkfall.World
         Hazard = 1 << 8,
         Light = 1 << 9,
         NoDecor = 1 << 10,
-        EventReserved = 1 << 11
+        EventReserved = 1 << 11,
+        ChapterSite = 1 << 12
     }
 
     public enum DungeonRoomTheme
@@ -357,6 +358,17 @@ namespace Darkfall.World
         public int Width { get; }
         public int Height { get; }
         public int FloorCellCount { get; private set; }
+        public ChapterSitePlan Site { get; internal set; }
+
+        internal void AddSiteCell(Vector2Int p, bool encounter = true)
+        {
+            if (floor[p.x, p.y]) throw new InvalidOperationException("Annex overlaps dungeon");
+            floor[p.x, p.y] = true;
+            FloorCellCount++;
+            semantics[p.x, p.y] = DungeonCellSemantic.Floor | DungeonCellSemantic.Room |
+                (encounter ? DungeonCellSemantic.ChapterSite | DungeonCellSemantic.EventReserved |
+                    DungeonCellSemantic.NoDecor : DungeonCellSemantic.None);
+        }
         public bool MapSurveyed { get; private set; }
         public bool ChannelsSafe { get; private set; }
         public void SurveyMap() => MapSurveyed = true;
@@ -561,7 +573,8 @@ namespace Darkfall.World
         {
             var x = Mathf.FloorToInt(point.x);
             var y = Mathf.FloorToInt(point.y);
-            if (!IsFloor(x, y)) return true;
+            // The open water and star well transmit light, but remain impassable.
+            if (!IsFloor(x, y)) return Site == null || !Site.OpenSpan(x,y);
             // Gameplay props use the cell obstacle grid for collision, but a sarcophagus, statue
             // or altar must not turn the whole Nox visibility polygon into a black wall. Only
             // authored architecture and currently closed dynamic doors occlude sight.
@@ -755,6 +768,21 @@ namespace Darkfall.World
         public void BeginVisibilityUpdate()
         {
             Array.Clear(visible, 0, visible.Length);
+        }
+
+        // An open assembly reads as one space. Revealing its floor outline does
+        // not grant sight of actors, targeting, or access to the other side.
+        internal void DiscoverSite()
+        {
+            if (Site == null) return;
+            for (int z = 1; z <= Site.Extent*2+1; z++)
+            for (int x = -Site.Extent; x <= Site.Extent; x++)
+            {
+                var cell = Site.Cell(x,z);
+                if (!HasSemantic(cell,DungeonCellSemantic.ChapterSite) || explored[cell.x,cell.y]) continue;
+                explored[cell.x,cell.y] = true;
+                ExploredCellCount++;
+            }
         }
 
         public void Reveal(int x, int y)

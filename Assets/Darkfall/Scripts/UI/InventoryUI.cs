@@ -41,7 +41,11 @@ namespace Darkfall.UI
         private Text gold;
         private TreasureChest chest;
         private int selectedIndex = -1;
-        private int pendingDelete = -1;
+        private ItemInstance inspected, pendingDelete;
+        private Text capacityLabel, actionLabel, deleteLabel;
+        private Button actionButton, discardButton, takeAllButton;
+        private ScrollRect descriptionScroll;
+        private readonly List<InventorySlotInteraction> slots = new List<InventorySlotInteraction>();
         private GameObject deleteConfirmation;
         private GameObject contextLayer;
         private GameObject contextCard;
@@ -68,7 +72,20 @@ namespace Darkfall.UI
 
         private void Update()
         {
-            if (game.Player != null && GameInput.InventoryPressed && (visible || !game.IsPaused)) Toggle();
+            if (game.Player != null && GameInput.InventoryPressed && (visible || !game.IsPaused)) { Toggle(); return; }
+            if (!visible || deleteConfirmation.activeSelf || contextLayer.activeSelf || InventorySlotInteraction.IsDragging) return;
+            int delta = Input.GetKeyDown(KeyCode.LeftArrow) ? -1 : Input.GetKeyDown(KeyCode.RightArrow) ? 1 :
+                Input.GetKeyDown(KeyCode.UpArrow) ? -6 : Input.GetKeyDown(KeyCode.DownArrow) ? 6 : 0;
+            if (delta != 0)
+            {
+                EventSystem.current?.SetSelectedGameObject(null);
+                SelectBackpack(Mathf.Clamp(selectedIndex < 0 ? 0 : selectedIndex + delta, 0, InventorySystem.Capacity - 1));
+            }
+            int quick = GameInput.QuickSlotPressed;
+            if (quick >= 0 && selectedIndex >= 0) AssignSelected(quick);
+            if (Input.GetKeyDown(KeyCode.Return) && actionButton.interactable &&
+                !Input.GetMouseButton(0))
+                ActivateSelection();
         }
 
         public void Toggle()
@@ -84,6 +101,7 @@ namespace Darkfall.UI
 
         public void OpenChest(TreasureChest target)
         {
+            inspected = Array.Find(target.Items, item => item != null);
             chest = target;
             SetVisible(true);
         }
@@ -101,6 +119,8 @@ namespace Darkfall.UI
             if (!value)
             {
                 InventorySlotInteraction.CancelActiveDrag();
+                pendingDelete = null;
+                deleteConfirmation.SetActive(false);
                 closingChest = chest;
                 chest = null;
             }
@@ -119,46 +139,74 @@ namespace Darkfall.UI
             // Rebuilding grids destroys the source slot. Remove its canvas-level preview first,
             // otherwise the preview survives and is rendered over the game forever.
             InventorySlotInteraction.CancelActiveDrag();
+            slots.Clear();
             RebuildBackpack();
             RebuildEquipment();
             RebuildQuickSlots();
             chestPanel.SetActive(chest != null);
+            characterSummaryPanel.SetActive(chest == null);
             if (chest != null)
             {
                 RebuildChest();
-                characterSummaryPanel.SetActive(false);
-                SetArea(detailsPanel.GetComponent<RectTransform>(), new Vector2(.02f, .02f), new Vector2(.98f, .47f), Vector2.zero, Vector2.zero);
-                detailsIcon.rectTransform.sizeDelta = new Vector2(88, 88);
-                detailsIcon.rectTransform.anchoredPosition = new Vector2(0, -55);
-                details.resizeTextForBestFit = true;
-            details.resizeTextMinSize = 14;
-            details.resizeTextMaxSize = 18;
-            SetArea(details.rectTransform, new Vector2(.06f, .05f), new Vector2(.94f, .65f), Vector2.zero, Vector2.zero);
+                takeAllButton.interactable = Array.Exists(chest.Items, item => item != null);
             }
-            else
-            {
-                characterSummaryPanel.SetActive(true);
-                SetArea(detailsPanel.GetComponent<RectTransform>(), new Vector2(.02f, .02f), new Vector2(.98f, .70f), Vector2.zero, Vector2.zero);
-                detailsIcon.rectTransform.sizeDelta = new Vector2(112, 112);
-                detailsIcon.rectTransform.anchoredPosition = new Vector2(0, -72);
-                details.resizeTextForBestFit = true;
-            details.resizeTextMinSize = 14;
-            details.resizeTextMaxSize = 18;
-            SetArea(details.rectTransform, new Vector2(.06f, .05f), new Vector2(.94f, .70f), Vector2.zero, Vector2.zero);
-            }
-            if (equipmentHero != null) equipmentHero.sprite = DirectionalSpriteAtlas.HeroPortrait(game.Player.Hero.heroClass);
+            SetArea(detailsPanel.GetComponent<RectTransform>(), new Vector2(.02f, .02f),
+                new Vector2(.98f, chest != null ? .475f : .70f), Vector2.zero, Vector2.zero);
+            float iconSize = chest == null ? 110 : 72;
+            detailsIcon.rectTransform.sizeDelta = new Vector2(iconSize, iconSize);
+            detailsIcon.rectTransform.anchoredPosition = new Vector2(0, -iconSize * .5f - 15);
+            SetArea(descriptionScroll.viewport, Vector2.zero, Vector2.one,
+                new Vector2(26, 22), new Vector2(-26, -iconSize - 25));
+            equipmentHero.sprite = DirectionalSpriteAtlas.HeroPortrait(game.Player.Hero.heroClass);
             RefreshCharacterSummary();
             gold.text = $"ЗОЛОТО  {game.Gold}";
-            if (selectedIndex >= 0)
+            int used = 0;
+            foreach (var item in game.Inventory.Slots) if (item != null) used++;
+            capacityLabel.text = $"РЮКЗАК    <color=#DBB16A>{used} / {InventorySystem.Capacity}</color>";
+            if (inspected == null || (Array.IndexOf(game.Inventory.Slots, inspected) < 0 &&
+                Array.IndexOf(game.Inventory.Equipment, inspected) < 0 &&
+                (chest == null || Array.IndexOf(chest.Items, inspected) < 0)))
             {
-                if (selectedIndex < game.Inventory.Slots.Length && game.Inventory.Slots[selectedIndex] != null)
-                    ShowDetails(game.Inventory.Slots[selectedIndex]);
-                else
-                {
-                    selectedIndex = -1;
-                    ShowEmptyDetails();
-                }
+                inspected = chest == null ? null : Array.Find(chest.Items, item => item != null);
+                inspected ??= Array.Find(game.Inventory.Slots, item => item != null && !item.IsDungeonKey &&
+                    game.Inventory.PreviewEquip(item, game.Player, out _, out _, out _));
+                inspected ??= Array.Find(game.Inventory.Slots, item => item != null);
+                inspected ??= Array.Find(game.Inventory.Equipment, item => item != null);
             }
+            Inspect(inspected);
+        }
+
+        private void Inspect(ItemInstance item, int emptyCell = -1)
+        {
+            inspected = item;
+            selectedIndex = item == null ? emptyCell : Array.IndexOf(game.Inventory.Slots, item);
+            foreach (var slot in slots) slot.Highlight(item, selectedIndex);
+            bool packed = item != null && selectedIndex >= 0;
+            bool stored = item != null && chest != null && Array.IndexOf(chest.Items, item) >= 0;
+            bool usable = item != null && (item.kind == ItemKind.Potion || item.kind == ItemKind.Scroll);
+            bool canEquip = packed && game.Inventory.PreviewEquip(item, game.Player, out _, out _, out _);
+            actionLabel.text = item == null ? "ВЫБЕРИТЕ ПРЕДМЕТ" : stored ? "ЗАБРАТЬ" :
+                !packed ? "СНЯТЬ" : item.IsDungeonKey ? "КЛЮЧ ОТ ВРАТ" : usable ? "ИСПОЛЬЗОВАТЬ" :
+                canEquip ? "НАДЕТЬ" : "НЕДОСТУПНО";
+            actionButton.interactable = item != null && (!packed || (!item.IsDungeonKey && (usable || canEquip)));
+            discardButton.interactable = packed && !item.IsDungeonKey;
+            if (item == null) ShowEmptyDetails();
+            else ShowDetails(item);
+            descriptionScroll.StopMovement();
+            details.rectTransform.anchoredPosition = Vector2.zero;
+        }
+
+        private void ActivateSelection()
+        {
+            if (inspected == null || !actionButton.interactable) return;
+            int equipment = Array.IndexOf(game.Inventory.Equipment, inspected);
+            if (equipment >= 0) { game.Inventory.Unequip(equipment); Refresh(); return; }
+            if (chest != null && Array.IndexOf(chest.Items, inspected) >= 0)
+            {
+                chest.Take(Array.IndexOf(chest.Items, inspected));
+                return;
+            }
+            ActivateBackpack(Array.IndexOf(game.Inventory.Slots, inspected));
         }
 
         private void RefreshCharacterSummary()
@@ -200,16 +248,7 @@ namespace Darkfall.UI
                 var slot = CreateSlot(backpackGrid, item, item == null ? "" : Glyph(item.kind), item?.quantity ?? 0);
                 if (item != null && !InventorySystem.IsClassCompatible(item, game.Player))
                     MarkUnavailable(slot, "ЧУЖОЙ\nКЛАСС");
-                if (index == selectedIndex)
-                {
-                    var outline = slot.GetComponent<Outline>();
-                    if (outline != null)
-                    {
-                        outline.effectColor = new Color(.95f, .65f, .22f, 1f);
-                        outline.effectDistance = new Vector2(2f, -2f);
-                    }
-                }
-                var interaction = slot.AddComponent<InventorySlotInteraction>();
+                var interaction = slot.GetComponent<InventorySlotInteraction>();
                 interaction.Configure(InventoryDragArea.Backpack, index, item,
                     () => SelectBackpack(index),
                     () => ActivateBackpack(index),
@@ -253,13 +292,14 @@ namespace Darkfall.UI
                     SetRect(caption.rectTransform, Vector2.one * .5f, Vector2.one * .5f,
                         new Vector2(74,18),new Vector2(0,-23));
                 }
-                slot.AddComponent<InventorySlotInteraction>().Configure(InventoryDragArea.Equipment, index, item,
+                slot.GetComponent<InventorySlotInteraction>().Configure(InventoryDragArea.Equipment, index, item,
                     () =>
                     {
+                        Inspect(item);
                         if (index == (int)EquipmentSlot.OffHand && game.Inventory.IsOffHandBlocked)
                             details.text = "ВТОРАЯ РУКА\nЗаблокирована двуручным оружием.";
                         else if (game.Inventory.Equipment[index] == null) details.text = EquipmentNames[index] + "\nПустой слот экипировки";
-                        else ShowDetails(game.Inventory.Equipment[index]);
+
                     },
                     () => { game.Inventory.Unequip(index); Refresh(); },
                     position => ShowContextMenu(InventoryDragArea.Equipment, index, item, position), HandleDrop);
@@ -277,10 +317,10 @@ namespace Darkfall.UI
                 var count = string.IsNullOrEmpty(baseId) ? 0 : game.Inventory.Count(baseId);
                 var item = FindBackpackItem(baseId);
                 var label = definition == null ? "ПУСТО" : "";
-                var slot = CreateSlot(quickGrid, item, label, count, 54);
+                var slot = CreateSlot(quickGrid, item, label, count, 76);
                 AddSlotKey(slot.transform, (i + 1).ToString());
-                slot.AddComponent<InventorySlotInteraction>().Configure(InventoryDragArea.QuickSlot, index, item,
-                    () => { if (item != null) ShowDetails(item); },
+                slot.GetComponent<InventorySlotInteraction>().Configure(InventoryDragArea.QuickSlot, index, item,
+                    () => Inspect(item),
                     () => { game.Inventory.UseQuickSlot(index, game.Player); Refresh(); },
                     position => ShowContextMenu(InventoryDragArea.QuickSlot, index, item, position), HandleDrop);
             }
@@ -294,23 +334,22 @@ namespace Darkfall.UI
                 var index = i;
                 var item = chest.Items[i];
                 var slot = CreateSlot(chestGrid, item, item == null ? "" : Glyph(item.kind), item?.quantity ?? 0);
-                slot.AddComponent<InventorySlotInteraction>().Configure(InventoryDragArea.Chest, index, item,
-                    () => { if (item != null) ShowDetails(item); },
-                    () => { if (item != null) chest.Take(index); Refresh(); },
+                slot.GetComponent<InventorySlotInteraction>().Configure(InventoryDragArea.Chest, index, item,
+                    () => Inspect(item),
+                    () => { if (item != null) chest.Take(index); },
                     position => ShowContextMenu(InventoryDragArea.Chest, index, item, position), HandleDrop);
             }
         }
 
         private void SelectBackpack(int index)
         {
-            selectedIndex = index;
-            var item = game.Inventory.Slots[index];
-            if (item != null) ShowDetails(item);
+            Inspect(game.Inventory.Slots[index], index);
         }
 
         private void ActivateBackpack(int index)
         {
-            selectedIndex = index;
+            if (index < 0 || index >= game.Inventory.Slots.Length || game.Inventory.Slots[index] == null) return;
+            inspected = game.Inventory.Slots[index];
             game.Inventory.UseOrEquip(index, game.Player);
             Refresh();
         }
@@ -322,6 +361,13 @@ namespace Darkfall.UI
 
         private void HandleDrop(InventoryDragArea sourceArea, int sourceIndex, InventoryDragArea targetArea, int targetIndex)
         {
+            var sourceItem = sourceArea switch
+            {
+                InventoryDragArea.Backpack => game.Inventory.Slots[sourceIndex],
+                InventoryDragArea.Equipment => game.Inventory.Equipment[sourceIndex],
+                InventoryDragArea.Chest => chest?.Items[sourceIndex],
+                _ => inspected
+            };
             var changed = false;
             if (sourceArea == InventoryDragArea.Backpack && targetArea == InventoryDragArea.Backpack)
             {
@@ -363,12 +409,15 @@ namespace Darkfall.UI
                 else GameManager.Instance.ShowMessage("Сюда нельзя поместить этот предмет");
                 return;
             }
+            inspected = sourceItem;
             Refresh();
         }
 
         private void ShowContextMenu(InventoryDragArea area, int index, ItemInstance item, Vector2 screenPosition)
         {
             if (contextLayer == null || contextCard == null) return;
+            Inspect(item);
+            if (item != null && item.IsDungeonKey) return;
             var commands = new List<ContextCommand>();
             switch (area)
             {
@@ -407,7 +456,7 @@ namespace Darkfall.UI
             if (commands.Count == 0) return;
 
             Clear(contextCard.transform);
-            var height = 16 + commands.Count * 46;
+            var height = 16 + commands.Count * 68;
             SetRect(contextCard.GetComponent<RectTransform>(), new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(250, height), Vector2.zero);
             for (var i = 0; i < commands.Count; i++)
             {
@@ -418,7 +467,7 @@ namespace Darkfall.UI
                     command.action();
                 });
                 SetRect(button.GetComponent<RectTransform>(), new Vector2(.5f, 1), new Vector2(.5f, 1),
-                    new Vector2(232, 40), new Vector2(0, -28 - i * 46));
+                    new Vector2(232, 62), new Vector2(0, -39 - i * 68));
             }
 
             var rootRect = (RectTransform)root.transform;
@@ -443,14 +492,16 @@ namespace Darkfall.UI
         private void AskDelete(int index)
         {
             if (index < 0 || index >= game.Inventory.Slots.Length || game.Inventory.Slots[index] == null) return;
-            pendingDelete = index;
+            pendingDelete = game.Inventory.Slots[index];
+            if (pendingDelete.IsDungeonKey) { pendingDelete = null; return; }
+            deleteLabel.text = $"ВЫБРОСИТЬ «{pendingDelete.name}» ×{pendingDelete.quantity}?";
             deleteConfirmation.SetActive(true);
         }
 
         private void ConfirmDelete()
         {
-            game.Inventory.DeleteBackpack(pendingDelete);
-            pendingDelete = -1;
+            if (pendingDelete != null) game.Inventory.DeleteBackpack(Array.IndexOf(game.Inventory.Slots, pendingDelete));
+            pendingDelete = null;
             selectedIndex = -1;
             deleteConfirmation.SetActive(false);
             details.text = "Предмет выброшен.";
@@ -489,6 +540,9 @@ namespace Darkfall.UI
             Stat("Лёд", x => x.ice);
             var comparison = compare ? "\n<color=#D7BC82>СМЕНА · " +
                 EquipmentNames[slot].Replace('\n', ' ') + (offHand != null ? " И ВТОРАЯ РУКА" : "") + "</color>" : "";
+            if (compare)
+                comparison += "\nВместо «" + (current ?? offHand).name + "»" +
+                    (current != null && offHand != null ? " и «" + offHand.name + "»" : "");
             var affixes = item.affixes == null || item.affixes.Length == 0 ? "" : "\n" + string.Join("\n", item.affixes);
             var rarityColor = ColorUtility.ToHtmlStringRGB(item.Color);
             var grip = InventorySystem.GripName(item);
@@ -497,11 +551,12 @@ namespace Darkfall.UI
                 classLine = InventorySystem.IsClassCompatible(item, game.Player)
                     ? $"\nКласс: {LocalizedClass(item.requiredClass)}"
                     : $"\n<color=#E45F55><b>НЕ ДЛЯ ВАШЕГО КЛАССА</b> · {LocalizedClass(item.requiredClass)}</color>";
-            details.text = $"<color=#{rarityColor}><b>{item.name}</b></color>\n" +
+            details.text = $"<size=25><color=#{rarityColor}><b>{item.name}</b></color></size>\n" +
                            $"Уровень {item.itemLevel}  •  {RarityName(item.rarity)}  •  {KindName(item.kind)}" +
-                           (string.IsNullOrEmpty(grip) ? "" : $"  •  {grip}") + $"\n\n{item.description}" + classLine + comparison +
+                           (string.IsNullOrEmpty(grip) ? "" : $"  •  {grip}") + (string.IsNullOrWhiteSpace(item.description) ? "" : $"\n\n{item.description}") + classLine + comparison +
                            (string.IsNullOrEmpty(stats) ? "" : "\n\n<color=#D7BC82>ХАРАКТЕРИСТИКИ</color>\n" + stats.TrimEnd()) + affixes +
                            (item.quantity > 1 ? $"\nКоличество: {item.quantity}" : "");
+            if (item.IsDungeonKey) details.text = $"<color=#D7BC82><b>{item.name}</b></color>\n\n{item.description}. Подойдите к двери и нажмите E.";
             details.color = new Color(.88f, .86f, .81f);
             if (detailsIcon != null)
             {
@@ -530,10 +585,21 @@ namespace Darkfall.UI
             var slot = Panel("Slot", parent, new Color(.035f, .045f, .075f, .98f));
             DarkFantasySkin.Apply(slot.GetComponent<Image>(), DarkFantasySkin.Slot,
                 item == null ? new Color(.55f, .58f, .64f, .8f) : item.Color);
+            var mark = Panel("Focus bar", slot.transform, DarkFantasySkin.Gold).GetComponent<Image>();
+            mark.raycastTarget = false;
+            SetArea(mark.rectTransform, Vector2.up, Vector2.one, new Vector2(10, -5), new Vector2(-10, -1));
+            mark.enabled = false;
             var layout = slot.AddComponent<LayoutElement>();
             layout.preferredWidth = slotSize;
             layout.preferredHeight = slotSize;
-            slot.AddComponent<Button>();
+            slots.Add(slot.AddComponent<InventorySlotInteraction>());
+            slot.AddComponent<Button>().navigation = new Navigation { mode = Navigation.Mode.None };
+            if (item != null && item.rarity != ItemRarity.Common)
+            {
+                var accent = Panel("Rarity", slot.transform, item.Color).GetComponent<Image>();
+                accent.raycastTarget = false;
+                SetRect(accent.rectTransform, new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(27, 3), new Vector2(0, 5));
+            }
             if (item != null)
             {
                 var iconObject = new GameObject("Icon", typeof(RectTransform), typeof(Image));
@@ -580,8 +646,7 @@ namespace Darkfall.UI
             SetRect(headerLine.GetComponent<RectTransform>(), new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(460, 2), new Vector2(0, 1));
             headerLine.GetComponent<Image>().raycastTarget = false;
 
-            AddTextAt(window.transform, "ИНВЕНТАРЬ", 30, new Vector2(0, -43), new Vector2(680, 46), TextAnchor.MiddleCenter,
-                new Vector2(.5f, 1), new Vector2(.5f, 1));
+            AddTextAt(header.transform, "ИНВЕНТАРЬ", 30, Vector2.zero, new Vector2(600, 46), TextAnchor.MiddleCenter);
             var goldBadge = Panel("Gold Counter", header.transform, Color.white);
             DarkFantasySkin.Apply(goldBadge.GetComponent<Image>(), DarkFantasySkin.Slot, DarkFantasySkin.Gold);
             var goldRect = goldBadge.GetComponent<RectTransform>();
@@ -614,24 +679,27 @@ namespace Darkfall.UI
             DarkFantasySkin.Apply(quickPanel.GetComponent<Image>(), DarkFantasySkin.Tooltip);
             SetArea(quickPanel.GetComponent<RectTransform>(), new Vector2(.405f, .07f), new Vector2(.69f, .16f), Vector2.zero, Vector2.zero);
             AddTextAt(quickPanel.transform, "БЫСТРЫЙ ДОСТУП", 15, new Vector2(-135, 0), new Vector2(180, 30), TextAnchor.MiddleLeft);
-            quickGrid = MakeGrid(quickPanel.transform, new Vector2(100, 0), new Vector2(220, 58), 3, 54, 10);
+            quickGrid = MakeGrid(quickPanel.transform, new Vector2(96, 0), new Vector2(250, 76), 3, 76, 8);
 
             var backpackPanel = Panel("Backpack", window.transform, Color.white);
             DarkFantasySkin.Apply(backpackPanel.GetComponent<Image>(), DarkFantasySkin.Tooltip);
             SetArea(backpackPanel.GetComponent<RectTransform>(), new Vector2(.02f, .18f), new Vector2(.39f, .87f), Vector2.zero, Vector2.zero);
-            AddTextAt(backpackPanel.transform, "РЮКЗАК  ·  42 ЯЧЕЙКИ", 19, new Vector2(0, -27), new Vector2(460, 36), TextAnchor.MiddleCenter,
+            capacityLabel = AddTextAt(backpackPanel.transform, "", 19, new Vector2(0, -27), new Vector2(460, 36), TextAnchor.MiddleCenter,
                 new Vector2(.5f,1), new Vector2(.5f,1));
-            backpackGrid = MakeGrid(backpackPanel.transform, new Vector2(0, -12), new Vector2(570, 560), 6, 74, 10);
+            backpackGrid = MakeGrid(backpackPanel.transform, new Vector2(0, -22), new Vector2(580, 616), 6, 80, 9);
 
             var actionPanel = Panel("Inventory Actions", window.transform, Color.white);
             DarkFantasySkin.Apply(actionPanel.GetComponent<Image>(), DarkFantasySkin.Tooltip);
             SetArea(actionPanel.GetComponent<RectTransform>(), new Vector2(.02f, .07f), new Vector2(.39f, .16f), Vector2.zero, Vector2.zero);
             var sort = MakeButton(actionPanel.transform, "СОРТИРОВАТЬ", () => { game.Inventory.SortBackpack(); Refresh(); });
-            SetRect(sort.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(155, 50), new Vector2(-188, 0));
-            var activate = MakeButton(actionPanel.transform, "НАДЕТЬ / ИСПОЛЬЗОВАТЬ", () => ActivateBackpack(selectedIndex));
-            SetRect(activate.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(230, 50), new Vector2(5, 0));
+            SetRect(sort.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(155, 76), new Vector2(-188, 0));
+            var activate = MakeButton(actionPanel.transform, "НАДЕТЬ", ActivateSelection);
+            actionButton = activate.GetComponent<Button>();
+            actionLabel = activate.GetComponentInChildren<Text>();
+            SetRect(activate.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(230, 76), new Vector2(5, 0));
             var delete = MakeButton(actionPanel.transform, "ВЫБРОСИТЬ", () => AskDelete(selectedIndex));
-            SetRect(delete.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(145, 50), new Vector2(205, 0));
+            discardButton = delete.GetComponent<Button>();
+            SetRect(delete.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(145, 76), new Vector2(205, 0));
 
             var rightPanel = Panel("Inspection Column", window.transform, Color.clear);
             SetArea(rightPanel.GetComponent<RectTransform>(), new Vector2(.705f, .18f), new Vector2(.98f, .87f), Vector2.zero, Vector2.zero);
@@ -666,9 +734,13 @@ namespace Darkfall.UI
             chestPanel = Panel("Chest", rightPanel.transform, Color.white);
             DarkFantasySkin.Apply(chestPanel.GetComponent<Image>(), DarkFantasySkin.Tooltip);
             SetArea(chestPanel.GetComponent<RectTransform>(), new Vector2(.02f, .5f), new Vector2(.98f, .98f), Vector2.zero, Vector2.zero);
-            AddTextAt(chestPanel.transform, "СУНДУК", 22, new Vector2(0, -27), new Vector2(300, 40), TextAnchor.MiddleCenter,
+            AddTextAt(chestPanel.transform, "СУНДУК", 20, new Vector2(-114, -43), new Vector2(164, 40), TextAnchor.MiddleCenter,
                 new Vector2(.5f,1), new Vector2(.5f,1));
-            chestGrid = MakeGrid(chestPanel.transform, new Vector2(0, -20), new Vector2(330, 250), 4, 70, 7);
+            var takeAll = MakeButton(chestPanel.transform, "ЗАБРАТЬ ВСЁ", () => chest?.TakeAll());
+            takeAllButton = takeAll.GetComponent<Button>();
+            SetRect(takeAll.GetComponent<RectTransform>(), new Vector2(.5f,1), new Vector2(.5f,1),
+                new Vector2(196, 76), new Vector2(91, -43));
+            chestGrid = MakeGrid(chestPanel.transform, new Vector2(0, -40), new Vector2(360, 240), 4, 76, 4);
 
             detailsPanel = Panel("Item Details", rightPanel.transform, Color.white);
             DarkFantasySkin.Apply(detailsPanel.GetComponent<Image>(), DarkFantasySkin.Tooltip);
@@ -679,14 +751,25 @@ namespace Darkfall.UI
             detailsIcon.raycastTarget = false;
             detailsIcon.gameObject.SetActive(false);
             SetRect(detailsIcon.rectTransform, new Vector2(.5f,1), new Vector2(.5f,1), new Vector2(132, 132), new Vector2(0, -88));
-            details = AddText(detailsPanel.transform, "Выберите предмет.\n\nЛКМ — осмотреть\nДвойной клик — использовать\nПКМ — действия\nПеретаскивание — переместить", 18,
-                TextAnchor.UpperLeft);
-            details.resizeTextForBestFit = true;
-            details.resizeTextMinSize = 14;
-            details.resizeTextMaxSize = 18;
-            SetArea(details.rectTransform, new Vector2(.06f, .05f), new Vector2(.94f, .74f), Vector2.zero, Vector2.zero);
+            var view = Panel("Description viewport", detailsPanel.transform, Color.clear);
+            view.AddComponent<RectMask2D>();
+            descriptionScroll = view.AddComponent<ScrollRect>();
+            descriptionScroll.viewport = (RectTransform)view.transform;
+            descriptionScroll.horizontal = false;
+            descriptionScroll.movementType = ScrollRect.MovementType.Clamped;
+            descriptionScroll.scrollSensitivity = 28;
+            details = AddText(view.transform, "", 20, TextAnchor.UpperLeft);
+            details.verticalOverflow = VerticalWrapMode.Overflow;
+            details.rectTransform.pivot = new Vector2(.5f, 1);
+            SetArea(details.rectTransform, Vector2.up, Vector2.one, Vector2.zero, Vector2.zero);
+            details.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            descriptionScroll.content = details.rectTransform;
+            AddTextAt(header.transform, Application.isMobilePlatform ? "ДВА КАСАНИЯ   ·   ДЕЙСТВИЕ" :
+                "СТРЕЛКИ  ·  ВЫБОР      ENTER  ·  ДЕЙСТВИЕ      1–3  ·  ПРИВЯЗАТЬ", 16,
+                new Vector2(322, 0), new Vector2(596, 44), TextAnchor.MiddleLeft, Vector2.up * .5f, Vector2.up * .5f)
+                .color = new Color(.8f, .71f, .55f);
             var close = MakeButton(window.transform, "ЗАКРЫТЬ  [I / TAB]", Toggle);
-            SetRect(close.GetComponent<RectTransform>(), new Vector2(1,0), new Vector2(1,0), new Vector2(270, 50), new Vector2(-165, 78));
+            SetRect(close.GetComponent<RectTransform>(), new Vector2(.8425f,.115f), new Vector2(.8425f,.115f), new Vector2(312, 76), Vector2.zero);
 
             contextLayer = Panel("Context Layer", root.transform, new Color(0, 0, 0, .01f));
             contextLayer.AddComponent<Button>().onClick.AddListener(() => contextLayer.SetActive(false));
@@ -699,10 +782,10 @@ namespace Darkfall.UI
             var confirmCard = Panel("Confirm Card", deleteConfirmation.transform, new Color(.08f, .025f, .035f, .99f));
             DarkFantasySkin.Apply(confirmCard.GetComponent<Image>(), DarkFantasySkin.Panel, new Color(1f, .45f, .45f));
             SetRect(confirmCard.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(600, 300), Vector2.zero);
-            AddTextAt(confirmCard.transform, "ВЫБРОСИТЬ ПРЕДМЕТ НАВСЕГДА?", 26, new Vector2(0, 75), new Vector2(520, 70), TextAnchor.MiddleCenter);
+            deleteLabel = AddTextAt(confirmCard.transform, "", 24, new Vector2(0, 71), new Vector2(530, 115), TextAnchor.MiddleCenter);
             var yes = MakeButton(confirmCard.transform, "ВЫБРОСИТЬ", ConfirmDelete);
             SetRect(yes.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(220, 62), new Vector2(-125, -60));
-            var no = MakeButton(confirmCard.transform, "ОТМЕНА", () => deleteConfirmation.SetActive(false));
+            var no = MakeButton(confirmCard.transform, "ОТМЕНА", () => { pendingDelete = null; deleteConfirmation.SetActive(false); });
             SetRect(no.GetComponent<RectTransform>(), new Vector2(.5f,.5f), new Vector2(.5f,.5f), new Vector2(220, 62), new Vector2(125, -60));
             deleteConfirmation.SetActive(false);
         }
@@ -726,6 +809,7 @@ namespace Darkfall.UI
             var go = Panel(label, parent, new Color(.1f, .25f, .36f, 1));
             DarkFantasySkin.Apply(go.GetComponent<Image>(), DarkFantasySkin.Button);
             var button = go.AddComponent<Button>();
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
             button.onClick.AddListener(action);
             go.AddComponent<UIHoverFeedback>();
             var colors = button.colors;
@@ -868,6 +952,20 @@ namespace Darkfall.UI
         private Color defaultOutline;
         private bool dragging;
 
+        public static bool IsDragging => activeDrag != null;
+
+        public void Highlight(ItemInstance selection, int cell)
+        {
+            if (outline == null) return;
+            bool selected = area == InventoryDragArea.Backpack ? index == cell :
+                area != InventoryDragArea.QuickSlot && item != null && item == selection;
+            var mark = transform.Find("Focus bar");
+            if (mark != null) mark.GetComponent<Image>().enabled = selected;
+            defaultOutline = selected ? new Color(.92f, .63f, .22f) : Color.clear;
+            outline.effectColor = defaultOutline;
+            outline.effectDistance = new Vector2(2, -2);
+        }
+
         public static void CancelActiveDrag()
         {
             if (activeDrag == null) return;
@@ -997,7 +1095,7 @@ namespace Darkfall.UI
         {
             if (outline == null) return;
             outline.effectColor = defaultOutline;
-            outline.effectDistance = new Vector2(1f, -1f);
+            outline.effectDistance = new Vector2(2f, -2f);
         }
 
         private System.Collections.IEnumerator ResetDragging()

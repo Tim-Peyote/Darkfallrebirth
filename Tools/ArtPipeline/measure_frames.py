@@ -177,6 +177,37 @@ def idle(path):
     return {"id": path.stem, "width": w, "height": h, "frames": frames}
 
 
+def strike(path):
+    # All six poses share one scale. A raised blade and a low lunge must not
+    # respectively shrink and enlarge the body. Align the stance at ground level.
+    mask = alpha(path)
+    h, w = mask.shape
+    frames, corners = [], []
+    for row, (top, bottom) in enumerate(itertools.pairwise(split(mask.sum(axis=1), 3))):
+        band = mask[top:bottom]
+        edges = split(band.sum(axis=0), 6)
+        height = round(np.mean([upright(band[:, :edges[1]])[2], upright(band[:, edges[-2]:])[2]]))
+        for col, (x0, x1) in enumerate(itertools.pairwise(edges)):
+            # The extended blade and the next pose's trailing foot overlap in X
+            # only. Give each a stepped mesh instead of cutting through either.
+            if row == 1 and col in (2, 3) and band[:, edges[3]].any():
+                cut = round(len(band) * .5)
+                tip = split(band[:cut].sum(axis=0), 6)[3]
+                foot = split(band[cut:].sum(axis=0), 6)[3]
+                if not foot < tip or band[:cut, tip].any() or band[cut:, foot].any():
+                    raise ValueError(f"{path.name}: inspect the extended blade")
+                if col == 2:
+                    x1 = tip
+                else:
+                    x0 = foot
+                corners.extend([row * 6 + col, tip - foot if col == 2 else foot - tip, bottom - top - cut])
+            cell = band[:, x0:x1]
+            cx, sole, _ = upright(cell)
+            frames.extend([x0, h - bottom, x1 - x0, bottom - top, round(cx),
+                           bottom - top - round(sole), height])
+    return {"id": path.stem, "width": w, "height": h, "frames": frames, "corners": corners}
+
+
 if __name__ == "__main__":
     data = [
         creature(f)
@@ -189,6 +220,10 @@ if __name__ == "__main__":
     )
     data.extend(
         idle(base / "Sprites/Directional" / f"hero-{h}-idle.png")
+        for h in ["mage", "warrior", "rogue"]
+    )
+    data.extend(
+        strike(base / "Sprites/Directional" / f"hero-{h}-strike.png")
         for h in ["mage", "warrior", "rogue"]
     )
     (base / "Data/frame-metrics.json").write_text(

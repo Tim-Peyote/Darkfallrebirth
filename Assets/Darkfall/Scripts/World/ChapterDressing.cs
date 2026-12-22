@@ -85,6 +85,7 @@ namespace Darkfall.World
             var face = go.AddComponent<MeshRenderer>();
             face.sharedMaterial = relief;
             face.sortingOrder = IsoWorld.SortingOrder(anchor, 1005);
+            GetComponentInParent<ArchitectureOcclusionFade>()?.DiscoverWith(face,cell,cell);
         }
 
         // Shear the fixing rail along the wall plane. The fabric still falls vertically.

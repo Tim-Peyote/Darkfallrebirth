@@ -87,7 +87,7 @@ namespace Darkfall.Gameplay
             visual.SetParent(transform, false);
             spriteRenderer = visual.gameObject.AddComponent<SpriteRenderer>();
             spriteRenderer.sprite = DirectionalSpriteAtlas.HeroPortrait(hero.heroClass);
-            idleTime = .38f;
+            idleTime = 0f;
             spriteRenderer.color = Color.white;
             spriteRenderer.sortingOrder = 20;
             DarkfallRenderMaterials.MakeLit(spriteRenderer);
@@ -340,7 +340,7 @@ namespace Darkfall.Gameplay
             var motion = IsAttacking ? CharacterMotion.Attack : IsTakingHit ? CharacterMotion.Hit :
                 moving ? CharacterMotion.Walk : CharacterMotion.Idle;
             idleTime = motion == CharacterMotion.Idle ? idleTime + Time.deltaTime : 0f;
-            var animationTime = IsAttacking ? Mathf.Max(0, .24f * (1f - (attackAnimationUntil - Time.time) / attackDuration)) :
+            var animationTime = IsAttacking ? StrikePoseTime() :
                 IsTakingHit ? Mathf.Max(0, Time.time - (hitAnimationUntil - .22f)) : moving ? walkTime : idleTime;
             var visualFacing = IsoWorld.ProjectDirection(motion == CharacterMotion.Walk ? actualVelocity : facingDirection).normalized;
             spriteFacingDirection = DirectionalSpriteAtlas.StabilizeFourWay(visualFacing, spriteFacingDirection);
@@ -357,6 +357,16 @@ namespace Darkfall.Gameplay
             spriteRenderer.flipX = facingDirection.x < -.05f;
         }
 
+        // Play the longer follow-through after contact. Gear still controls the exact
+        // damage frame and the earliest time the next attack may begin.
+        private float StrikePoseTime()
+        {
+            float lead = Mathf.Min(.24f, attackDuration) / 3f;
+            float elapsed = attackDuration - (attackAnimationUntil - Time.time);
+            return elapsed < lead ? .08f * Mathf.Clamp01(elapsed / lead) :
+                .08f + .16f * Mathf.InverseLerp(lead, attackDuration, elapsed);
+        }
+
         private void Attack()
         {
             var target = EnemyController.FindNearest(transform.position, AttackRange);
@@ -365,13 +375,14 @@ namespace Darkfall.Gameplay
             var attackSpeedBonus = Mathf.Clamp(EquipmentStat(item => item.attackSpeed) / 100f, 0, .75f);
             var cooldown = Mathf.Max(.06f, hero.attackCooldown * (1f - attackSpeedBonus));
             nextAttack = Time.time + cooldown;
-            attackDuration = Mathf.Min(.24f, cooldown);
+            attackDuration = Mathf.Min(cooldown, hero.heroClass == HeroClass.Warrior ? .35f :
+                hero.heroClass == HeroClass.Mage ? .32f : .27f);
             attackAnimationUntil = Time.time + attackDuration;
             pendingStrike = target;
             if (hero.heroClass != HeroClass.Mage)
                 GameManager.Instance.Audio.Contact(hero.heroClass == HeroClass.Warrior ?
                     ContactSound.BladeAir : ContactSound.KnifeAir, transform.position, .41f, true);
-            strikeAt = Time.time + attackDuration / 3f; // first strike pose
+            strikeAt = Time.time + Mathf.Min(.24f, cooldown) / 3f; // first strike pose
         }
 
         private void ResolveStrike()
